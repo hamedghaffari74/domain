@@ -1,0 +1,47 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/tutorial.gd" id="1"]
+[ext_resource type="Theme" path="res://resources/ui/game_theme.tres" id="2"]
+
+[node name="Tutorial" type="Control"]
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme = ExtResource("2")
+script = ExtResource("1")
+
+[node name="TutorialPanel" type="PanelContainer" parent="."]
+anchor_left = 0.5
+anchor_top = 1.0
+anchor_right = 0.5
+anchor_bottom = 1.0
+offset_left = -250.0
+offset_top = -116.0
+offset_right = 250.0
+offset_bottom = -20.0
+grow_horizontal = 2
+grow_vertical = 0
+mouse_filter = 2
+
+[node name="VBox" type="VBoxContainer" parent="TutorialPanel"]
+mouse_filter = 2
+theme_override_constants/separation = 8
+
+[node name="MessageLabel" type="Label" parent="TutorialPanel/VBox"]
+autowrap_mode = 3
+text = "Tutorial message"
+
+[node name="Buttons" type="HBoxContainer" parent="TutorialPanel/VBox"]
+mouse_filter = 2
+alignment = 2
+theme_override_constants/separation = 10
+
+[node name="NextButton" type="Button" parent="TutorialPanel/VBox/Buttons"]
+custom_minimum_size = Vector2(110, 36)
+text = "Next"
+
+[node name="SkipButton" type="Button" parent="TutorialPanel/VBox/Buttons"]
+custom_minimum_size = Vector2(140, 36)
+text = "Skip Tutorial"

@@ -1,0 +1,163 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/hud.gd" id="1"]
+[ext_resource type="Theme" path="res://resources/ui/game_theme.tres" id="2"]
+
+[node name="HUD" type="Control"]
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+theme = ExtResource("2")
+script = ExtResource("1")
+
+[node name="TerritoryCard" type="PanelContainer" parent="."]
+offset_left = 12.0
+offset_top = 10.0
+offset_right = 202.0
+offset_bottom = 52.0
+mouse_filter = 2
+theme_type_variation = &"CardSlim"
+
+[node name="VBox" type="VBoxContainer" parent="TerritoryCard"]
+mouse_filter = 2
+theme_override_constants/separation = 2
+
+[node name="AreaRow" type="HBoxContainer" parent="TerritoryCard/VBox"]
+mouse_filter = 2
+theme_override_constants/separation = 6
+
+[node name="AreaValueLabel" type="Label" parent="TerritoryCard/VBox/AreaRow"]
+theme_override_font_sizes/font_size = 18
+text = "0%"
+
+[node name="AreaDetailLabel" type="Label" parent="TerritoryCard/VBox/AreaRow"]
+theme_type_variation = &"HudDetail"
+text = "0 area"
+vertical_alignment = 2
+
+[node name="CitiesLabel" type="Label" parent="TerritoryCard/VBox/AreaRow"]
+size_flags_horizontal = 3
+theme_type_variation = &"HudDetail"
+text = "0 cities"
+horizontal_alignment = 2
+vertical_alignment = 2
+
+[node name="TerritoryBar" type="ProgressBar" parent="TerritoryCard/VBox"]
+custom_minimum_size = Vector2(0, 3)
+mouse_filter = 2
+show_percentage = false
+
+[node name="ArmyCard" type="PanelContainer" parent="."]
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_left = 16.0
+offset_top = -78.0
+offset_right = 296.0
+offset_bottom = -16.0
+grow_vertical = 0
+mouse_filter = 2
+
+[node name="Row" type="HBoxContainer" parent="ArmyCard"]
+mouse_filter = 2
+theme_override_constants/separation = 18
+
+[node name="Soldiers" type="VBoxContainer" parent="ArmyCard/Row"]
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_constants/separation = 0
+
+[node name="Caption" type="Label" parent="ArmyCard/Row/Soldiers"]
+theme_type_variation = &"HudCaption"
+text = "SOLDIERS"
+
+[node name="SoldiersValueLabel" type="Label" parent="ArmyCard/Row/Soldiers"]
+text = "0"
+
+[node name="Towers" type="VBoxContainer" parent="ArmyCard/Row"]
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_constants/separation = 0
+
+[node name="Caption" type="Label" parent="ArmyCard/Row/Towers"]
+theme_type_variation = &"HudCaption"
+text = "TOWERS"
+
+[node name="TowersValueLabel" type="Label" parent="ArmyCard/Row/Towers"]
+text = "0 / 0"
+
+[node name="Capacity" type="VBoxContainer" parent="ArmyCard/Row"]
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_constants/separation = 0
+
+[node name="Caption" type="Label" parent="ArmyCard/Row/Capacity"]
+theme_type_variation = &"HudCaption"
+text = "CAPACITY"
+
+[node name="CapacityValueLabel" type="Label" parent="ArmyCard/Row/Capacity"]
+text = "0"
+
+[node name="EconomyCard" type="PanelContainer" parent="."]
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -316.0
+offset_top = -78.0
+offset_right = -16.0
+offset_bottom = -16.0
+grow_horizontal = 0
+grow_vertical = 0
+mouse_filter = 2
+
+[node name="Row" type="HBoxContainer" parent="EconomyCard"]
+mouse_filter = 2
+theme_override_constants/separation = 18
+
+[node name="Production" type="VBoxContainer" parent="EconomyCard/Row"]
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_constants/separation = 0
+
+[node name="Caption" type="Label" parent="EconomyCard/Row/Production"]
+theme_type_variation = &"HudCaption"
+text = "PRODUCTION"
+
+[node name="ProductionValueLabel" type="Label" parent="EconomyCard/Row/Production"]
+text = "0.00/s"
+
+[node name="Population" type="VBoxContainer" parent="EconomyCard/Row"]
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_constants/separation = 0
+
+[node name="Caption" type="Label" parent="EconomyCard/Row/Population"]
+theme_type_variation = &"HudCaption"
+text = "POPULATION"
+
+[node name="PopulationValueLabel" type="Label" parent="EconomyCard/Row/Population"]
+text = "0"
+
+[node name="Difficulty" type="VBoxContainer" parent="EconomyCard/Row"]
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_constants/separation = 0
+
+[node name="Caption" type="Label" parent="EconomyCard/Row/Difficulty"]
+theme_type_variation = &"HudCaption"
+text = "DIFFICULTY"
+
+[node name="DifficultyValueLabel" type="Label" parent="EconomyCard/Row/Difficulty"]
+text = "Normal"
+
+[node name="BackButton" type="Button" parent="."]
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -146.0
+offset_top = 10.0
+offset_right = -16.0
+offset_bottom = 46.0
+theme_override_font_sizes/font_size = 15
+text = "Campaign"

@@ -1,0 +1,124 @@
+[gd_resource type="Resource" script_class="LevelLayout" load_steps=19 format=3]
+
+[ext_resource type="Script" path="res://scripts/levels/level_layout.gd" id="1"]
+[ext_resource type="Script" path="res://scripts/levels/tower_spawn.gd" id="2"]
+
+[sub_resource type="Resource" id="Tower_1"]
+script = ExtResource("2")
+id = 1
+owner_type = 1
+position = Vector2(-23, -8)
+soldiers = 15
+
+[sub_resource type="Resource" id="Tower_2"]
+script = ExtResource("2")
+id = 2
+owner_type = 2
+position = Vector2(22, -10)
+soldiers = 12
+
+[sub_resource type="Resource" id="Tower_3"]
+script = ExtResource("2")
+id = 3
+owner_type = 1
+position = Vector2(-23, 8)
+soldiers = 15
+
+[sub_resource type="Resource" id="Tower_4"]
+script = ExtResource("2")
+id = 4
+owner_type = 2
+position = Vector2(22, 10)
+soldiers = 12
+
+[sub_resource type="Resource" id="Tower_5"]
+script = ExtResource("2")
+id = 5
+owner_type = 1
+position = Vector2(-15, 0)
+soldiers = 15
+
+[sub_resource type="Resource" id="Tower_6"]
+script = ExtResource("2")
+id = 6
+owner_type = 2
+position = Vector2(8, -10)
+soldiers = 12
+
+[sub_resource type="Resource" id="Tower_7"]
+script = ExtResource("2")
+id = 7
+owner_type = 0
+position = Vector2(-13, -12)
+soldiers = 8
+
+[sub_resource type="Resource" id="Tower_8"]
+script = ExtResource("2")
+id = 8
+owner_type = 2
+position = Vector2(8, 10)
+soldiers = 12
+
+[sub_resource type="Resource" id="Tower_9"]
+script = ExtResource("2")
+id = 9
+owner_type = 0
+position = Vector2(-13, 12)
+soldiers = 8
+
+[sub_resource type="Resource" id="Tower_10"]
+script = ExtResource("2")
+id = 10
+owner_type = 2
+position = Vector2(15, 0)
+soldiers = 12
+
+[sub_resource type="Resource" id="Tower_11"]
+script = ExtResource("2")
+id = 11
+owner_type = 0
+position = Vector2(-5, -5)
+soldiers = 10
+
+[sub_resource type="Resource" id="Tower_12"]
+script = ExtResource("2")
+id = 12
+owner_type = 0
+position = Vector2(0, -13)
+soldiers = 12
+
+[sub_resource type="Resource" id="Tower_13"]
+script = ExtResource("2")
+id = 13
+owner_type = 0
+position = Vector2(-5, 5)
+soldiers = 10
+
+[sub_resource type="Resource" id="Tower_14"]
+script = ExtResource("2")
+id = 14
+owner_type = 0
+position = Vector2(0, 13)
+soldiers = 12
+
+[sub_resource type="Resource" id="Tower_15"]
+script = ExtResource("2")
+id = 15
+owner_type = 0
+position = Vector2(-24, 0)
+soldiers = 5
+
+[sub_resource type="Resource" id="Tower_16"]
+script = ExtResource("2")
+id = 16
+owner_type = 0
+position = Vector2(25, 0)
+soldiers = 8
+
+[resource]
+script = ExtResource("1")
+map_size = Vector2(56, 34)
+towers = [SubResource("Tower_1"), SubResource("Tower_2"), SubResource("Tower_3"), SubResource("Tower_4"), SubResource("Tower_5"), SubResource("Tower_6"), SubResource("Tower_7"), SubResource("Tower_8"), SubResource("Tower_9"), SubResource("Tower_10"), SubResource("Tower_11"), SubResource("Tower_12"), SubResource("Tower_13"), SubResource("Tower_14"), SubResource("Tower_15"), SubResource("Tower_16")]
+show_tutorial = false
+scenery_seed = 20241305
+scenery_count = 110

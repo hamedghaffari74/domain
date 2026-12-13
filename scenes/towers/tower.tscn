@@ -1,0 +1,117 @@
+[gd_scene load_steps=16 format=3]
+
+[ext_resource type="Script" path="res://scripts/towers/tower_view.gd" id="1"]
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_base"]
+top_radius = 1.25
+bottom_radius = 1.4
+height = 0.28
+radial_segments = 20
+
+[sub_resource type="StandardMaterial3D" id="StdMat_base"]
+albedo_color = Color(0.4, 0.39, 0.37, 1)
+roughness = 0.95
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_body"]
+top_radius = 0.86
+bottom_radius = 1.02
+height = 2.05
+radial_segments = 20
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_ledge"]
+top_radius = 1.06
+bottom_radius = 0.96
+height = 0.16
+radial_segments = 20
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_crown"]
+top_radius = 0.05
+bottom_radius = 1.02
+height = 1.05
+radial_segments = 20
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_battlement"]
+top_radius = 0.15
+bottom_radius = 0.15
+height = 0.22
+radial_segments = 6
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_pole"]
+top_radius = 0.035
+bottom_radius = 0.045
+height = 1.0
+radial_segments = 8
+
+[sub_resource type="StandardMaterial3D" id="StdMat_pole"]
+albedo_color = Color(0.2, 0.2, 0.22, 1)
+roughness = 0.8
+
+[sub_resource type="BoxMesh" id="BoxMesh_flag"]
+size = Vector3(0.62, 0.4, 0.035)
+
+[sub_resource type="BoxMesh" id="BoxMesh_door"]
+size = Vector3(0.34, 0.62, 0.12)
+
+[sub_resource type="StandardMaterial3D" id="StdMat_door"]
+albedo_color = Color(0.28, 0.2, 0.14, 1)
+roughness = 0.9
+
+[sub_resource type="TorusMesh" id="TorusMesh_ring"]
+inner_radius = 1.5
+outer_radius = 1.72
+rings = 24
+ring_segments = 8
+
+[node name="Tower" type="Node3D"]
+script = ExtResource("1")
+
+[node name="Base" type="MeshInstance3D" parent="."]
+mesh = SubResource("CylinderMesh_base")
+material_override = SubResource("StdMat_base")
+position = Vector3(0, 0.14, 0)
+
+[node name="Body" type="MeshInstance3D" parent="."]
+mesh = SubResource("CylinderMesh_body")
+position = Vector3(0, 1.27, 0)
+
+[node name="Ledge" type="MeshInstance3D" parent="."]
+mesh = SubResource("CylinderMesh_ledge")
+material_override = SubResource("StdMat_base")
+position = Vector3(0, 2.32, 0)
+
+[node name="Crown" type="MeshInstance3D" parent="."]
+mesh = SubResource("CylinderMesh_crown")
+position = Vector3(0, 2.91, 0)
+
+[node name="Battlements" type="Node3D" parent="."]
+position = Vector3(0, 2.28, 0)
+
+[node name="FlagPole" type="Node3D" parent="."]
+position = Vector3(0, 3.35, 0)
+
+[node name="Pole" type="MeshInstance3D" parent="FlagPole"]
+mesh = SubResource("CylinderMesh_pole")
+material_override = SubResource("StdMat_pole")
+position = Vector3(0, 0.5, 0)
+
+[node name="Flag" type="MeshInstance3D" parent="FlagPole"]
+mesh = SubResource("BoxMesh_flag")
+position = Vector3(0.33, 0.84, 0)
+
+[node name="Door" type="MeshInstance3D" parent="."]
+mesh = SubResource("BoxMesh_door")
+material_override = SubResource("StdMat_door")
+position = Vector3(0, 0.33, 0.94)
+
+[node name="SoldierLabel" type="Label3D" parent="."]
+position = Vector3(0, 4.55, 0)
+billboard = 1
+font_size = 128
+pixel_size = 0.0072
+outline_size = 28
+outline_modulate = Color(0.03, 0.03, 0.04, 1)
+text = "0"
+
+[node name="HighlightRing" type="MeshInstance3D" parent="."]
+mesh = SubResource("TorusMesh_ring")
+position = Vector3(0, 0.05, 0)

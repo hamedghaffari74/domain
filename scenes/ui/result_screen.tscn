@@ -1,0 +1,43 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/ui/result_screen.gd" id="1"]
+[ext_resource type="Theme" path="res://resources/ui/game_theme.tres" id="2"]
+
+[node name="ResultScreen" type="ColorRect"]
+visible = false
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme = ExtResource("2")
+color = Color(0.05, 0.06, 0.09, 0.82)
+script = ExtResource("1")
+
+[node name="CenterContainer" type="CenterContainer" parent="."]
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="VBox" type="VBoxContainer" parent="CenterContainer"]
+theme_override_constants/separation = 18
+
+[node name="TitleLabel" type="Label" parent="CenterContainer/VBox"]
+theme_override_font_sizes/font_size = 44
+text = "VICTORY"
+horizontal_alignment = 1
+
+[node name="MessageLabel" type="Label" parent="CenterContainer/VBox"]
+theme_override_font_sizes/font_size = 18
+text = "Result message"
+horizontal_alignment = 1
+
+[node name="RetryButton" type="Button" parent="CenterContainer/VBox"]
+custom_minimum_size = Vector2(260, 48)
+theme_override_font_sizes/font_size = 16
+text = "Retry"
+
+[node name="CampaignButton" type="Button" parent="CenterContainer/VBox"]
+custom_minimum_size = Vector2(260, 48)
+theme_override_font_sizes/font_size = 16
+text = "Return to Campaign"
