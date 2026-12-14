@@ -25,8 +25,9 @@ var _rng := RandomNumberGenerator.new()
 
 func _ready() -> void:
 	_rng.randomize()
-	_materials[TowerData.Owner.PLAYER] = _make_material(TeamColors.PLAYER_SOLDIER)
+	_materials[TowerData.Owner.PLAYER] = _make_material(TeamColors.player_soldier)
 	_materials[TowerData.Owner.ENEMY] = _make_material(TeamColors.ENEMY_SOLDIER)
+	_materials[TowerData.Owner.ENEMY2] = _make_material(TeamColors.ENEMY2_SOLDIER)
 
 func _make_material(color: Color) -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()

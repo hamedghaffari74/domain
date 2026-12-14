@@ -18,8 +18,16 @@ extends Resource
 ## Optional GameConfig balance override for this level. Empty = the shared
 ## resources/configs/game_config.tres.
 @export var config: Resource
+## Name and short description shown on the campaign map (optional; an
+## empty name shows as "Level N").
+@export var display_name: String = ""
+@export_multiline var description: String = ""
 ## Show the onboarding tutorial (normally only Level 1).
 @export var show_tutorial: bool = false
 ## Seed and amount of decorative trees/rocks.
 @export var scenery_seed: int = 20241207
 @export var scenery_count: int = 90
+## Optional reward overrides [Easy, Normal, Hard]. Empty or values <= 0 use
+## the central table in resources/configs/campaign_rewards.tres.
+@export var reward_coins: PackedInt32Array = PackedInt32Array()
+@export var reward_gems: PackedInt32Array = PackedInt32Array()

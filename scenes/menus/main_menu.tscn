@@ -1,45 +1,121 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene load_steps=6 format=3]
 
-[ext_resource type="Script" path="res://scripts/ui/main_menu.gd" id="1"]
+[ext_resource type="Theme" path="res://resources/ui/game_theme.tres" id="1_theme"]
+[ext_resource type="Script" path="res://scripts/ui/main_menu.gd" id="2_menu"]
+[ext_resource type="Script" path="res://scripts/ui/menu_background.gd" id="3_bg"]
+[ext_resource type="Script" path="res://scripts/ui/menu_emblem.gd" id="4_emblem"]
+[ext_resource type="PackedScene" path="res://scenes/menus/settings_panel.tscn" id="5_settings"]
 
 [node name="MainMenu" type="Control"]
 anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-script = ExtResource("1")
+theme = ExtResource("1_theme")
+script = ExtResource("2_menu")
 
-[node name="Background" type="ColorRect" parent="."]
+[node name="Background" type="Control" parent="."]
 anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-color = Color(0.11, 0.12, 0.15, 1)
+mouse_filter = 2
+script = ExtResource("3_bg")
 
-[node name="CenterContainer" type="CenterContainer" parent="."]
+[node name="Layout" type="MarginContainer" parent="."]
 anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
+mouse_filter = 2
+theme_override_constants/margin_left = 48
+theme_override_constants/margin_top = 32
+theme_override_constants/margin_right = 48
+theme_override_constants/margin_bottom = 32
 
-[node name="VBoxContainer" type="VBoxContainer" parent="CenterContainer"]
-theme_override_constants/separation = 24
+[node name="Center" type="CenterContainer" parent="Layout"]
+layout_mode = 2
+mouse_filter = 2
 
-[node name="TitleLabel" type="Label" parent="CenterContainer/VBoxContainer"]
-theme_override_font_sizes/font_size = 48
-horizontal_alignment = 1
+[node name="Column" type="VBoxContainer" parent="Layout/Center"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(460, 0)
+layout_mode = 2
+theme_override_constants/separation = 10
+alignment = 1
+
+[node name="Emblem" type="Control" parent="Layout/Center/Column"]
+custom_minimum_size = Vector2(0, 84)
+layout_mode = 2
+mouse_filter = 2
+script = ExtResource("4_emblem")
+
+[node name="Title" type="Label" parent="Layout/Center/Column"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.95, 0.92, 0.85, 1)
+theme_override_colors/font_outline_color = Color(0.02, 0.03, 0.05, 1)
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.55)
+theme_override_constants/outline_size = 10
+theme_override_constants/shadow_offset_x = 0
+theme_override_constants/shadow_offset_y = 7
+theme_override_constants/shadow_outline_size = 18
+theme_override_font_sizes/font_size = 112
 text = "DOMAIN"
+horizontal_alignment = 1
 
-[node name="PlayButton" type="Button" parent="CenterContainer/VBoxContainer"]
-custom_minimum_size = Vector2(240, 56)
-theme_override_font_sizes/font_size = 22
+[node name="Tagline" type="Label" parent="Layout/Center/Column"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.86, 0.71, 0.43, 0.92)
+theme_override_colors/font_outline_color = Color(0, 0, 0, 0.5)
+theme_override_constants/outline_size = 4
+theme_override_font_sizes/font_size = 15
+text = "A STRATEGY CAMPAIGN"
+horizontal_alignment = 1
+
+[node name="Divider" type="ColorRect" parent="Layout/Center/Column"]
+custom_minimum_size = Vector2(120, 2)
+layout_mode = 2
+size_flags_horizontal = 4
+color = Color(0.95, 0.78, 0.42, 0.45)
+
+[node name="Spacer" type="Control" parent="Layout/Center/Column"]
+custom_minimum_size = Vector2(0, 10)
+layout_mode = 2
+mouse_filter = 2
+
+[node name="PlayButton" type="Button" parent="Layout/Center/Column"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(440, 60)
+layout_mode = 2
+focus_mode = 2
+mouse_default_cursor_shape = 2
 text = "Play / Campaign"
 
-[node name="SettingsButton" type="Button" parent="CenterContainer/VBoxContainer"]
-custom_minimum_size = Vector2(240, 48)
-disabled = true
-text = "Settings (coming soon)"
+[node name="SettingsButton" type="Button" parent="Layout/Center/Column"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(440, 54)
+layout_mode = 2
+focus_mode = 2
+mouse_default_cursor_shape = 2
+text = "Settings"
 
-[node name="ExitButton" type="Button" parent="CenterContainer/VBoxContainer"]
-custom_minimum_size = Vector2(240, 48)
+[node name="ExitButton" type="Button" parent="Layout/Center/Column"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(440, 54)
+layout_mode = 2
+focus_mode = 2
+mouse_default_cursor_shape = 2
 text = "Exit"
+
+[node name="SettingsPanel" parent="." instance=ExtResource("5_settings")]
+unique_name_in_owner = true
+
+[node name="Fade" type="ColorRect" parent="."]
+unique_name_in_owner = true
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(0, 0, 0, 1)

@@ -92,7 +92,7 @@ func _build_shared_meshes() -> void:
 	_meshes["rock"] = _sphere(0.24)
 
 func _build_shared_materials() -> void:
-	for owner_type in [TowerData.Owner.PLAYER, TowerData.Owner.ENEMY, TowerData.Owner.NEUTRAL]:
+	for owner_type in [TowerData.Owner.PLAYER, TowerData.Owner.ENEMY, TowerData.Owner.ENEMY2, TowerData.Owner.NEUTRAL]:
 		var entry: Dictionary = {}
 		for role in ["wall_wood", "wall_stone", "hall_wall", "tower_wall", "roof_house", "roof_hall", "roof_tower", "market_awning", "market_base", "market_post", "door", "window", "chimney", "farm_soil", "farm_crop_row", "farm_fence_post", "well_base", "well_roof", "well_post", "windmill_tower", "windmill_roof", "windmill_blade", "windmill_hub", "barrel", "crate"]:
 			entry[role] = _make_material(_role_color(role, owner_type))

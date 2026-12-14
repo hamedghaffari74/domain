@@ -69,7 +69,7 @@ func _compute_regions() -> void:
 	_regions.clear()
 	_regions_by_tower.clear()
 	var region_id := 0
-	for owner_type in [TowerData.Owner.PLAYER, TowerData.Owner.ENEMY]:
+	for owner_type in [TowerData.Owner.PLAYER, TowerData.Owner.ENEMY, TowerData.Owner.ENEMY2]:
 		var ids: Array = []
 		for tower in _towers:
 			if tower.owner_type == owner_type:

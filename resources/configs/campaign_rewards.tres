@@ -1,0 +1,9 @@
+[gd_resource type="Resource" script_class="RewardConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/campaign/reward_config.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+base_coins = PackedInt32Array(100, 200, 350)
+coins_per_level = PackedInt32Array(20, 40, 70)
+gems = PackedInt32Array(0, 1, 3)

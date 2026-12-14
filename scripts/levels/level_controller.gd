@@ -15,6 +15,10 @@ extends Node3D
 const TowerData := preload("res://scripts/towers/tower_data.gd")
 const TowerViewScene := preload("res://scenes/towers/tower.tscn")
 const DifficultyPresets := preload("res://scripts/core/difficulty.gd")
+const EnemyAIScript := preload("res://scripts/ai/enemy_ai.gd")
+## Every AI-controlled faction. ENEMY2 only appears in levels 7+; the two
+## enemies are hostile to the player and to each other (free-for-all).
+const ENEMY_OWNERS: Array[int] = [TowerData.Owner.ENEMY, TowerData.Owner.ENEMY2]
 
 ## Used when the scene is run directly from the editor (F6) or the campaign
 ## has no layout for the current level id.
@@ -43,12 +47,23 @@ var _player_captures := 0
 var _difficulty: int = DifficultyPresets.Level.NORMAL
 var _enemy_production_multiplier := 1.0
 var _current_player_production_rate := 1.0
+## One AI controller per enemy faction present in the layout.
+var _ais: Array = []
+## True when the layout starts with two enemy factions (levels 7+).
+var _multi_enemy := false
+## Audio bookkeeping only (never read by game rules): last known owner per
+## tower and the player's city count, used to pick capture / lost / city
+## sounds, plus the frame of the last capture sound so the combat hit that
+## TowerManager emits right after a capture does not double it.
+var _known_owners: Dictionary = {}
+var _player_city_count := 0
+var _capture_sound_frame := -1
 
 func _ready() -> void:
 	_layout = _load_layout()
 	_apply_layout()
 	_army_manager.setup(_tower_manager)
-	_ai.setup(_tower_manager)
+	_setup_ais()
 	var towers: Array = _tower_manager.get_towers()
 	_territory.build(towers)
 	_spawn_tower_views()
@@ -66,11 +81,35 @@ func _ready() -> void:
 	_result_screen.campaign_pressed.connect(_on_back_pressed)
 	_tutorial.highlight_requested.connect(_on_tutorial_highlight)
 
+	for tower in towers:
+		_known_owners[tower.id] = tower.owner_type
+	_player_city_count = int(_territory.get_owner_city_count(TowerData.Owner.PLAYER))
+	AudioManager.play_music(&"gameplay")
+
 	_apply_difficulty()
 	_recalculate_capacities()
 	_update_hud()
 	if _layout.show_tutorial:
 		_tutorial.begin(CampaignManager.get_tutorial_step(), CampaignManager.is_tutorial_skipped())
+
+## The scene's EnemyAI plays ENEMY. If the layout also has ENEMY2 towers a
+## second controller is created for that faction with the same rules.
+func _setup_ais() -> void:
+	_ai.owner_id = TowerData.Owner.ENEMY
+	_ais = [_ai]
+	_multi_enemy = false
+	for tower in _tower_manager.get_towers():
+		if tower.owner_type == TowerData.Owner.ENEMY2:
+			_multi_enemy = true
+			break
+	if _multi_enemy:
+		var ai2: Node = EnemyAIScript.new()
+		ai2.name = "EnemyAI2"
+		ai2.owner_id = TowerData.Owner.ENEMY2
+		add_child(ai2)
+		_ais.append(ai2)
+	for ai in _ais:
+		ai.setup(_tower_manager)
 
 # --- Level data ----------------------------------------------------------
 
@@ -162,6 +201,7 @@ func _end_drag(screen_position: Vector2) -> void:
 	if target_id == -1 or target_id == source_id:
 		return
 	if _tower_manager.request_dispatch(source_id, target_id):
+		AudioManager.play_sfx(&"dispatch")
 		_tutorial.notify_event("dispatch")
 
 func _clear_target_highlight() -> void:
@@ -203,8 +243,20 @@ func _on_combat_occurred(tower_id: int) -> void:
 	var view = _tower_views.get(tower_id, null)
 	if view != null:
 		view.flash_combat()
+	# AudioManager rate-limits this (cooldown + voice cap) for big battles.
+	if not _game_over and Engine.get_process_frames() != _capture_sound_frame:
+		AudioManager.play_sfx(&"combat")
 
 func _on_tower_captured(tower_id: int, new_owner: int) -> void:
+	var previous_owner: int = int(_known_owners.get(tower_id, -1))
+	_known_owners[tower_id] = new_owner
+	if not _game_over:
+		if new_owner == TowerData.Owner.PLAYER:
+			AudioManager.play_sfx(&"capture")
+			_capture_sound_frame = Engine.get_process_frames()
+		elif previous_owner == TowerData.Owner.PLAYER:
+			AudioManager.play_sfx(&"tower_lost")
+			_capture_sound_frame = Engine.get_process_frames()
 	_territory.apply_owner(tower_id, new_owner)
 	# apply_owner rebuilds the loop graph and emits territory_updated, which
 	# recalculates capacity/production, rebuilds cities, and refreshes HUD.
@@ -222,6 +274,10 @@ func _on_territory_updated() -> void:
 	var towers: Array = _tower_manager.get_towers()
 	_city.build(_territory, towers)
 	_scenery.build(_territory, towers)
+	var cities: int = int(_territory.get_owner_city_count(TowerData.Owner.PLAYER))
+	if cities > _player_city_count and not _game_over:
+		AudioManager.play_sfx(&"city_formed")
+	_player_city_count = cities
 	_update_hud()
 
 ## Reads the difficulty chosen on the campaign screen and applies it to the
@@ -231,13 +287,14 @@ func _apply_difficulty() -> void:
 	var preset: Dictionary = DifficultyPresets.get_preset(_difficulty)
 	_enemy_production_multiplier = float(preset["enemy_production_multiplier"])
 	for tower in _tower_manager.get_towers():
-		if tower.owner_type == TowerData.Owner.ENEMY:
+		if ENEMY_OWNERS.has(tower.owner_type):
 			tower.soldier_count = int(preset["enemy_start_soldiers"])
 			var view = _tower_views.get(tower.id, null)
 			if view != null:
 				view.update_soldier_count(tower.soldier_count)
 			tower.production_rate = float(_tower_manager.config.production_rate) * _enemy_production_multiplier
-	_ai.apply_difficulty(_difficulty)
+	for ai in _ais:
+		ai.apply_difficulty(_difficulty)
 	_hud.set_difficulty(str(preset["label"]))
 
 func _recalculate_capacities() -> void:
@@ -245,25 +302,30 @@ func _recalculate_capacities() -> void:
 	var area_per_bonus: float = _tower_manager.config.area_per_capacity_bonus
 	var bonus: int = _tower_manager.config.capacity_bonus
 	var player_area: float = _territory.get_owner_area(TowerData.Owner.PLAYER)
-	var enemy_area: float = _territory.get_owner_area(TowerData.Owner.ENEMY)
 	var player_bonus := int(floor(player_area / area_per_bonus)) * bonus
-	var enemy_bonus := int(floor(enemy_area / area_per_bonus)) * bonus
 	_tower_manager.set_owner_capacity(TowerData.Owner.PLAYER, base + player_bonus)
-	_tower_manager.set_owner_capacity(TowerData.Owner.ENEMY, base + enemy_bonus)
-	_recalculate_production_rates(player_area, enemy_area)
+	var enemy_areas: Dictionary = {}
+	for enemy_owner in ENEMY_OWNERS:
+		var enemy_area: float = _territory.get_owner_area(enemy_owner)
+		enemy_areas[enemy_owner] = enemy_area
+		var enemy_bonus := int(floor(enemy_area / area_per_bonus)) * bonus
+		_tower_manager.set_owner_capacity(enemy_owner, base + enemy_bonus)
+	_recalculate_production_rates(player_area, enemy_areas)
 
 ## Territory-based production progression (grows far slower than capacity):
 ## rate = base_rate + floor(area / area_per_production_bonus) * production_bonus.
 ## The enemy's difficulty multiplier is kept as a separate factor on top.
-func _recalculate_production_rates(player_area: float, enemy_area: float) -> void:
+func _recalculate_production_rates(player_area: float, enemy_areas: Dictionary) -> void:
 	var base_rate: float = _tower_manager.config.production_rate
 	var area_per_bonus: float = _tower_manager.config.area_per_production_bonus
 	var bonus: float = _tower_manager.config.production_bonus
 	var player_rate: float = base_rate + float(floor(player_area / area_per_bonus)) * bonus
-	var enemy_rate: float = (base_rate + float(floor(enemy_area / area_per_bonus)) * bonus) * _enemy_production_multiplier
 	_current_player_production_rate = player_rate
 	_tower_manager.set_owner_production_rate(TowerData.Owner.PLAYER, player_rate)
-	_tower_manager.set_owner_production_rate(TowerData.Owner.ENEMY, enemy_rate)
+	for enemy_owner in enemy_areas.keys():
+		var enemy_area: float = float(enemy_areas[enemy_owner])
+		var enemy_rate: float = (base_rate + float(floor(enemy_area / area_per_bonus)) * bonus) * _enemy_production_multiplier
+		_tower_manager.set_owner_production_rate(int(enemy_owner), enemy_rate)
 
 func _update_hud() -> void:
 	var player_area: float = _territory.get_owner_area(TowerData.Owner.PLAYER)
@@ -289,24 +351,49 @@ func _check_game_over() -> void:
 	var total: int = _tower_manager.get_tower_count()
 	if _tower_manager.get_owned_tower_count(TowerData.Owner.PLAYER) == total:
 		_show_result(true)
-	elif _tower_manager.get_owned_tower_count(TowerData.Owner.ENEMY) == total:
+		return
+	# Defeat: the enemy factions together hold every tower (identical to the
+	# old rule on single-enemy levels 1-6). With two enemies (levels 7+) the
+	# player also loses as soon as they hold no tower at all, so they never
+	# wait while the two enemies fight over the remaining towers.
+	var enemy_total := 0
+	for enemy_owner in ENEMY_OWNERS:
+		enemy_total += int(_tower_manager.get_owned_tower_count(enemy_owner))
+	if enemy_total == total:
+		_show_result(false)
+	elif _multi_enemy and _tower_manager.get_owned_tower_count(TowerData.Owner.PLAYER) == 0:
 		_show_result(false)
 
 func _show_result(victory: bool) -> void:
 	_game_over = true
+	# Music fades out under the result jingle; Retry restarts the gameplay
+	# track and Continue/Back return to the menu track.
+	AudioManager.stop_music(0.8)
+	AudioManager.play_sfx(&"victory" if victory else &"defeat")
 	_drag_source = -1
 	_drag_target = -1
 	if victory:
-		var next_id: int = CampaignManager.get_next_level_id(_level_id)
-		CampaignManager.complete_level(_level_id)
+		# The only place a victory is recorded: marks just this level and the
+		# difficulty of this run, awards its medal, pays its reward once and
+		# saves immediately. Defeat and quitting never reach this.
+		var result: Dictionary = CampaignManager.record_victory(_level_id, _difficulty)
+		var title: String = "Level %d" % _level_id
+		var level = CampaignManager.get_level(_level_id)
+		if level != null:
+			title = level.get_title()
 		var message := "You captured every tower."
-		if next_id != -1:
-			message += "\nLevel %d has been unlocked." % next_id
-		else:
+		var unlocked_id: int = int(result.get("unlocked_level_id", -1))
+		if unlocked_id != -1:
+			var unlocked_d: int = int(result.get("unlocked_difficulty", _difficulty))
+			message += "\nLevel %d (%s) has been unlocked." % [unlocked_id, DifficultyPresets.label_for(unlocked_d)]
+		elif CampaignManager.get_next_level_id(_level_id) == -1:
 			message += "\nCampaign complete!"
-		_result_screen.show_result(true, message)
+		_result_screen.show_victory(title, result, message)
 	else:
-		_result_screen.show_result(false, "The enemy captured every tower.")
+		var defeat_text := "The enemy captured every tower."
+		if _multi_enemy:
+			defeat_text = "You lost all of your towers."
+		_result_screen.show_result(false, defeat_text)
 
 func _on_tutorial_highlight(kind: String, tower_id: int) -> void:
 	if kind == "player_tower":

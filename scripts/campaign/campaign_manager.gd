@@ -1,41 +1,81 @@
 extends Node
-## Autoload singleton: owns the campaign level list and unlocked-level
-## progression, and persists it to disk so progress survives app
-## restarts. Menu and gameplay scenes only ever read/write progression
-## through this singleton; they never touch the save file or level list
-## directly. This keeps the menu free of per-level logic (requirement 12)
-## and keeps progression centralized, matching the master instructions'
-## multiplayer-readiness principle (no gameplay state hidden in UI nodes).
+## Autoload singleton: owns the campaign level list, unlock progression,
+## per-difficulty completion, medals, rewards and the coin/gem wallet, and
+## saves all of it immediately so progress survives app restarts. Menu and
+## gameplay scenes only read/write progression through this singleton; they
+## never touch the save file or the level list directly.
+##
+## Progress is keyed by the stable level id (the NN of level_NN.tres) and the
+## difficulty key ("easy" / "normal" / "hard"), never by list or UI index:
+##     levels["3"]["normal"] = {completed, medal, reward_claimed, wins}
+## Every difficulty is completed, awarded and rewarded independently. Rewards
+## are granted only by record_victory() and only while reward_claimed is
+## false, so replays never pay twice. Defeat or quitting never calls it.
 
 signal progression_changed
+signal wallet_changed(coins: int, gems: int)
+## Shop: a cosmetic (team color / pattern) was bought or equipped.
+signal cosmetics_changed
 
-# Referenced via preload rather than relying on LevelData's global class_name,
-# so this autoload resolves the type even on a first headless run before
-# Godot has built its global script class cache (avoids a "Could not find
-# type LevelData" parse error order-of-load issue for autoloads).
+# Scripts are referenced via preload rather than their global class_name, so
+# this autoload resolves them even on a first headless run before Godot has
+# built its global script class cache.
 const LevelData := preload("res://scripts/campaign/level_data.gd")
+const ProgressStore := preload("res://scripts/campaign/progress_store.gd")
+const RewardConfigScript := preload("res://scripts/campaign/reward_config.gd")
+const DifficultyPresets := preload("res://scripts/core/difficulty.gd")
+const Cosmetics := preload("res://scripts/campaign/cosmetics.gd")
+const TeamColors := preload("res://scripts/core/team_colors.gd")
 
 const SAVE_PATH := "user://campaign_progress.json"
+const REWARD_CONFIG_PATH := "res://resources/configs/campaign_rewards.tres"
 ## Every level runs this one scene; only its layout file differs.
 const LEVEL_SCENE_PATH := "res://scenes/levels/level.tscn"
 const LEVEL_LAYOUT_PATTERN := "res://resources/levels/level_%02d.tres"
-## Placeholder entries ("not available yet") fill the list up to this count.
+## Placeholder entries ("coming soon") fill the list up to this count.
 const MIN_LISTED_LEVELS := 5
 
 var _level_list: Array[LevelData] = []
-var _unlocked_ids: Array[int] = [1] # Level 1 is always unlocked by default.
-# Tutorial progress is part of the same save file so completed steps never
-# repeat across sessions (Phase 6 requirement).
+var _unlocked_ids: Array[int] = [1] # Level 1 is always unlocked.
 var _tutorial_step: int = 0
 var _tutorial_skipped: bool = false
-# Enemy difficulty selected on the campaign screen (0 Easy, 1 Normal, 2 Hard).
+## Difficulty last chosen on the campaign map. start_level() sets it, so it is
+## also the difficulty of the run in progress (Retry keeps it).
 var _difficulty: int = 1
-# Level currently being played (session only, not saved). Retry keeps it.
 var _current_level_id: int = 1
+var _coins: int = 0
+var _gems: int = 0
+## level id (String) -> {difficulty key -> {completed, medal, reward_claimed, wins}}
+var _level_progress: Dictionary = {}
+var _reward_config: RewardConfigScript
+var _store: ProgressStore
+## Filled by record_victory(); the campaign map plays it once on return.
+var _pending_celebration: Dictionary = {}
+## Level the campaign map should scroll to next time it opens (-1 = current).
+var _focus_level_id: int = -1
+## TEMPORARY developer testing toggle (campaign map "Dev" button, debug runs
+## only). Off by default and never saved: while on, every level/difficulty is
+## open; saved victories, medals, rewards and the saved unlock list are untouched.
+var _dev_unlock_all: bool = false
+## Shop: bought (non-free) cosmetic ids and the equipped color / pattern.
+## Saved under the optional "cosmetics" key: {owned, color, pattern, tower}.
+var _owned_cosmetics: Array[String] = []
+var _equipped_color: String = Cosmetics.DEFAULT_COLOR
+var _equipped_pattern: String = Cosmetics.DEFAULT_PATTERN
+var _equipped_tower: String = Cosmetics.DEFAULT_TOWER
+## Extra data sections owned by other systems (currently the settlement). They
+## live in this same save file so the whole game has one progress file and one
+## crash-safe writer; CampaignManager only stores and returns them verbatim.
+var _extra_save: Dictionary = {}
 
 func _ready() -> void:
+	_reward_config = _load_reward_config()
 	_level_list = _build_default_level_list()
+	_store = ProgressStore.new(SAVE_PATH)
 	_load_progress()
+	_apply_cosmetics()
+
+# --- Level list ------------------------------------------------------------
 
 func get_level_list() -> Array[LevelData]:
 	return _level_list
@@ -46,44 +86,32 @@ func get_level(id: int) -> LevelData:
 			return level
 	return null
 
-func is_level_unlocked(id: int) -> bool:
-	return _unlocked_ids.has(id)
-
-func unlock_level(id: int) -> void:
-	if get_level(id) == null:
-		push_warning("CampaignManager: tried to unlock unknown level id %d" % id)
-		return
-	if not _unlocked_ids.has(id):
-		_unlocked_ids.append(id)
-		_save_progress()
-		progression_changed.emit()
-
-## Call this when a level's win condition is reached. Unlocks the next
-## level in list order, if one exists. This is the real progression entry
-## point gameplay code should call after a victory in a later phase.
-func complete_level(id: int) -> void:
-	var next_id := _get_next_level_id(id)
-	if next_id != -1:
-		unlock_level(next_id)
-
-func _get_next_level_id(current_id: int) -> int:
+## Position of the level in the campaign (0-based), or -1.
+func get_level_index(id: int) -> int:
 	for i in _level_list.size():
-		if _level_list[i].id == current_id:
-			if i + 1 < _level_list.size():
-				return _level_list[i + 1].id
-			return -1
+		if _level_list[i].id == id:
+			return i
 	return -1
+
+func get_playable_level_count() -> int:
+	var count := 0
+	for level in _level_list:
+		if level.is_playable():
+			count += 1
+	return count
 
 ## Level list built from the layout files on disk: every
 ## res://resources/levels/level_XX.tres (01, 02, 03 ... with no gaps) becomes
 ## a playable level that runs the shared level scene. Adding a level means
 ## adding one .tres file; no code or menu change. Ids after the last layout
-## are listed as "not available yet" placeholders up to MIN_LISTED_LEVELS.
+## are listed as "coming soon" placeholders up to MIN_LISTED_LEVELS.
 func _build_default_level_list() -> Array[LevelData]:
 	var list: Array[LevelData] = []
 	var id := 1
 	while ResourceLoader.exists(layout_path_for(id)):
-		list.append(_make_level(id, "Level %d" % id, LEVEL_SCENE_PATH, layout_path_for(id)))
+		var level := _make_level(id, "Level %d" % id, LEVEL_SCENE_PATH, layout_path_for(id))
+		_read_layout_info(level)
+		list.append(level)
 		id += 1
 	while id <= MIN_LISTED_LEVELS:
 		list.append(_make_level(id, "Level %d" % id, "", ""))
@@ -101,22 +129,392 @@ func _make_level(id: int, display_name: String, scene_path: String, layout_path:
 	level.layout_path = layout_path
 	return level
 
-## Opens a level through the shared level scene and remembers which level is
-## being played, so the level controller (and Retry) load the right layout.
-func start_level(id: int) -> bool:
-	var level := get_level(id)
-	if level == null or level.scene_path.is_empty():
+## Copies the optional name, description and reward overrides from the
+## level's layout file, so they are edited next to the level's towers.
+func _read_layout_info(level: LevelData) -> void:
+	var layout: Resource = load(level.layout_path)
+	if layout == null:
+		return
+	var title_value: Variant = layout.get("display_name")
+	if typeof(title_value) == TYPE_STRING:
+		level.title = title_value
+	var description_value: Variant = layout.get("description")
+	if typeof(description_value) == TYPE_STRING:
+		level.description = description_value
+	var coins_value: Variant = layout.get("reward_coins")
+	if typeof(coins_value) == TYPE_PACKED_INT32_ARRAY:
+		level.reward_coins = coins_value
+	var gems_value: Variant = layout.get("reward_gems")
+	if typeof(gems_value) == TYPE_PACKED_INT32_ARRAY:
+		level.reward_gems = gems_value
+
+# --- Unlocks ---------------------------------------------------------------
+
+## Per-difficulty unlock rule (every level): the first level is open on every
+## difficulty; any other level is open on difficulty d only once the previous
+## level was won on that same difficulty (Easy 1 -> Easy 2, Normal 1 ->
+## Normal 2, Hard 1 -> Hard 2). Derived from saved victories only.
+func is_difficulty_unlocked(level_id: int, difficulty: int) -> bool:
+	if is_dev_unlock_all():
+		return get_level_index(level_id) >= 0
+	return _is_unlocked_by_progress(level_id, difficulty)
+
+## True while the temporary developer unlock is active (debug runs only).
+func is_dev_unlock_all() -> bool:
+	return _dev_unlock_all and OS.is_debug_build()
+
+## Developer testing toggle (session only, not saved). Ignored in release.
+func set_dev_unlock_all(on: bool) -> void:
+	if not OS.is_debug_build() or on == _dev_unlock_all:
+		return
+	_dev_unlock_all = on
+	print("CampaignManager: dev unlock-all ", "ON" if on else "OFF")
+	progression_changed.emit()
+
+## The real rule from saved victories, ignoring the developer switch.
+func _is_level_open_by_progress(id: int) -> bool:
+	for d in DifficultyPresets.COUNT:
+		if _is_unlocked_by_progress(id, d):
+			return true
+	return false
+
+func _is_unlocked_by_progress(level_id: int, difficulty: int) -> bool:
+	var index: int = get_level_index(level_id)
+	if index < 0:
 		return false
+	if index == 0:
+		return true
+	var d: int = DifficultyPresets.clamp_level(difficulty)
+	return is_difficulty_completed(_level_list[index - 1].id, d)
+
+## True when the level is open on at least one difficulty.
+func is_level_unlocked(id: int) -> bool:
+	for d in DifficultyPresets.COUNT:
+		if is_difficulty_unlocked(id, d):
+			return true
+	return false
+
+## `preferred` if that difficulty is open for the level, otherwise the first
+## open difficulty (Easy first); -1 when the level is fully locked.
+func get_unlocked_difficulty(level_id: int, preferred: int) -> int:
+	var p: int = DifficultyPresets.clamp_level(preferred)
+	if is_difficulty_unlocked(level_id, p):
+		return p
+	for d in DifficultyPresets.COUNT:
+		if is_difficulty_unlocked(level_id, d):
+			return d
+	return -1
+
+## Rebuilds the saved legacy "unlocked" list (level open on any difficulty)
+## from the per-difficulty rule so the save file stays consistent.
+func _refresh_unlocked_ids() -> void:
+	var ids: Array[int] = []
+	for level in _level_list:
+		if _is_level_open_by_progress(level.id):
+			ids.append(level.id)
+	if ids.is_empty():
+		ids.append(1)
+	_unlocked_ids = ids
+
+func unlock_level(id: int) -> void:
+	if get_level(id) == null:
+		push_warning("CampaignManager: tried to unlock unknown level id %d" % id)
+		return
+	if not _unlocked_ids.has(id):
+		_unlocked_ids.append(id)
+		_save_progress()
+		progression_changed.emit()
+
+## Legacy entry point: unlocks the next level in list order. Victories now go
+## through record_victory(), which also does this.
+func complete_level(id: int) -> void:
+	var next_id := _get_next_level_id(id)
+	if next_id != -1:
+		unlock_level(next_id)
+
+func _get_next_level_id(current_id: int) -> int:
+	for i in _level_list.size():
+		if _level_list[i].id == current_id:
+			if i + 1 < _level_list.size():
+				return _level_list[i + 1].id
+			return -1
+	return -1
+
+## Next level id in list order, or -1 after the last level.
+func get_next_level_id(current_id: int) -> int:
+	return _get_next_level_id(current_id)
+
+## Highest unlocked level id in campaign order.
+func get_highest_unlocked_level_id() -> int:
+	var best := 1
+	for level in _level_list:
+		# Real progress only, so dev unlock never leaks into the save file.
+		if _is_level_open_by_progress(level.id):
+			best = level.id
+	return best
+
+## The level the campaign map highlights: the furthest unlocked playable level.
+func get_current_campaign_level_id() -> int:
+	var current := 1
+	for level in _level_list:
+		# Real progress only: in dev mode the map still marks the true current level.
+		if level.is_playable() and _is_level_open_by_progress(level.id):
+			current = level.id
+	return current
+
+## Level the campaign map should scroll to when it opens.
+func get_focus_level_id() -> int:
+	if _focus_level_id != -1 and get_level(_focus_level_id) != null:
+		return _focus_level_id
+	return get_current_campaign_level_id()
+
+func set_focus_level_id(id: int) -> void:
+	_focus_level_id = id
+
+# --- Starting a level ------------------------------------------------------
+
+## Opens a level through the shared level scene with the chosen difficulty
+## and remembers which level is being played, so the level controller (and
+## Retry) load the right layout and difficulty.
+func start_level(id: int, difficulty: int = -1) -> bool:
+	var level := get_level(id)
+	if level == null or not level.is_playable():
+		return false
+	# A locked difficulty can never be started (per-difficulty unlock rule).
+	var d: int = _difficulty if difficulty < 0 else DifficultyPresets.clamp_level(difficulty)
+	if not is_difficulty_unlocked(id, d):
+		return false
+	if difficulty >= 0:
+		set_difficulty(d)
 	_current_level_id = id
+	_focus_level_id = id
 	get_tree().change_scene_to_file(level.scene_path)
 	return true
 
 func get_current_level_id() -> int:
 	return _current_level_id
 
-## Next level id in list order, or -1 after the last level.
-func get_next_level_id(current_id: int) -> int:
-	return _get_next_level_id(current_id)
+func get_difficulty() -> int:
+	return _difficulty
+
+func set_difficulty(value: int) -> void:
+	var clamped := DifficultyPresets.clamp_level(value)
+	if clamped == _difficulty:
+		return
+	_difficulty = clamped
+	_save_progress()
+
+# --- Per-difficulty progress, medals and rewards ---------------------------
+
+## Copy of {completed, medal, reward_claimed, wins} for one level/difficulty.
+func get_difficulty_progress(level_id: int, difficulty: int) -> Dictionary:
+	var entry := _peek(level_id, difficulty)
+	if entry.is_empty():
+		return _blank_entry()
+	return entry.duplicate()
+
+func is_difficulty_completed(level_id: int, difficulty: int) -> bool:
+	return _as_bool(_peek(level_id, difficulty).get("completed", false))
+
+func has_medal(level_id: int, difficulty: int) -> bool:
+	return _as_bool(_peek(level_id, difficulty).get("medal", false))
+
+func is_reward_claimed(level_id: int, difficulty: int) -> bool:
+	return _as_bool(_peek(level_id, difficulty).get("reward_claimed", false))
+
+## True once the level was won on any difficulty.
+func is_level_completed(level_id: int) -> bool:
+	for d in DifficultyPresets.COUNT:
+		if is_difficulty_completed(level_id, d):
+			return true
+	return false
+
+func get_level_medal_count(level_id: int) -> int:
+	var count := 0
+	for d in DifficultyPresets.COUNT:
+		if has_medal(level_id, d):
+			count += 1
+	return count
+
+func get_total_medal_count() -> int:
+	var count := 0
+	for level in _level_list:
+		if level.is_playable():
+			count += get_level_medal_count(level.id)
+	return count
+
+func get_max_medal_count() -> int:
+	return get_playable_level_count() * DifficultyPresets.COUNT
+
+func get_completed_level_count() -> int:
+	var count := 0
+	for level in _level_list:
+		if level.is_playable() and is_level_completed(level.id):
+			count += 1
+	return count
+
+func get_coins() -> int:
+	return _coins
+
+func get_gems() -> int:
+	return _gems
+
+## Adds coins from a non-level source (currently the settlement's offline
+## income) and saves immediately so the reward can never be granted twice.
+func add_coins(amount: int) -> void:
+	if amount <= 0:
+		return
+	_coins += amount
+	_save_progress()
+	wallet_changed.emit(_coins, _gems)
+
+## Spends coins if the wallet can cover the price. Returns false (and changes
+## nothing) when it cannot, so callers can never push the balance negative.
+func spend_coins(amount: int) -> bool:
+	if amount < 0 or _coins < amount:
+		return false
+	if amount > 0:
+		_coins -= amount
+		_save_progress()
+		wallet_changed.emit(_coins, _gems)
+	return true
+
+## Persists every extra section added with set_extra_save(), atomically with
+## the campaign data. Used by systems that change state without a coin move.
+func save_progress() -> void:
+	_save_progress()
+
+## Stores a system-owned section (e.g. "settlement") in the save file. The
+## data is written on the next campaign save; pass through spend_coins() /
+## add_coins() / save_progress() to commit it.
+func set_extra_save(key: String, data: Dictionary) -> void:
+	_extra_save[key] = data.duplicate(true)
+
+## Copy of a system section, or {} when that system never saved.
+func get_extra_save(key: String) -> Dictionary:
+	var value: Variant = _extra_save.get(key, null)
+	if typeof(value) != TYPE_DICTIONARY:
+		return {}
+	return (value as Dictionary).duplicate(true)
+
+## Reward for winning a level on a difficulty: {"coins": int, "gems": int}.
+## Central table (RewardConfig) unless the level's layout overrides it.
+func get_reward(level_id: int, difficulty: int) -> Dictionary:
+	var d := DifficultyPresets.clamp_level(difficulty)
+	var coins := 0
+	var gems := 0
+	if _reward_config != null:
+		coins = _reward_config.coins_for(maxi(get_level_index(level_id), 0), d)
+		gems = _reward_config.gems_for(d)
+	var level := get_level(level_id)
+	if level != null:
+		if d < level.reward_coins.size() and level.reward_coins[d] > 0:
+			coins = level.reward_coins[d]
+		if d < level.reward_gems.size() and level.reward_gems[d] > 0:
+			gems = level.reward_gems[d]
+	return {"coins": coins, "gems": gems}
+
+## The only place victories are recorded. Marks ONLY this level/difficulty as
+## completed, awards its medal, grants its reward once, unlocks the next level
+## and saves immediately. Returns what happened for the victory screen:
+## {level_id, difficulty, first_clear, medal_new, coins, gems,
+##  reward_already_claimed, unlocked_level_id, total_coins, total_gems}
+func record_victory(level_id: int, difficulty: int) -> Dictionary:
+	var d := DifficultyPresets.clamp_level(difficulty)
+	var result := {
+		"level_id": level_id,
+		"difficulty": d,
+		"first_clear": false,
+		"medal_new": false,
+		"coins": 0,
+		"gems": 0,
+		"reward_already_claimed": false,
+		"unlocked_level_id": -1,
+		"unlocked_difficulty": -1,
+		"level_newly_opened": false,
+		"total_coins": _coins,
+		"total_gems": _gems,
+	}
+	var level := get_level(level_id)
+	if level == null:
+		push_warning("CampaignManager: victory on unknown level id %d" % level_id)
+		return result
+	# Unlock state of the next level BEFORE this win is stored.
+	var next_id := _get_next_level_id(level_id)
+	# Uses the real rule so wins still unlock/celebrate correctly in dev mode.
+	var next_was_unlocked: bool = next_id == -1 or _is_unlocked_by_progress(next_id, d)
+	var next_level_was_open: bool = next_id == -1 or _is_level_open_by_progress(next_id)
+	var entry := _entry(level_id, d)
+	result["first_clear"] = not _as_bool(entry["completed"])
+	entry["completed"] = true
+	entry["wins"] = _as_int(entry["wins"], 0) + 1
+	if not _as_bool(entry["medal"]):
+		entry["medal"] = true
+		result["medal_new"] = true
+	if _as_bool(entry["reward_claimed"]):
+		result["reward_already_claimed"] = true
+	else:
+		var reward := get_reward(level_id, d)
+		var coins: int = reward["coins"]
+		var gems: int = reward["gems"]
+		_coins += coins
+		_gems += gems
+		entry["reward_claimed"] = true
+		result["coins"] = coins
+		result["gems"] = gems
+	# Winning on difficulty d opens only the next level's same difficulty.
+	if not next_was_unlocked:
+		result["unlocked_level_id"] = next_id
+		result["unlocked_difficulty"] = d
+		result["level_newly_opened"] = not next_level_was_open
+	_refresh_unlocked_ids()
+	result["total_coins"] = _coins
+	result["total_gems"] = _gems
+	_focus_level_id = next_id if int(result["unlocked_level_id"]) != -1 else level_id
+	if bool(result["medal_new"]) or int(result["unlocked_level_id"]) != -1:
+		_pending_celebration = {
+			"level_id": level_id,
+			"difficulty": d if bool(result["medal_new"]) else -1,
+			"unlocked_level_id": result["unlocked_level_id"],
+			"unlocked_difficulty": result["unlocked_difficulty"],
+			"level_newly_opened": result["level_newly_opened"],
+		}
+	_save_progress()
+	progression_changed.emit()
+	wallet_changed.emit(_coins, _gems)
+	return result
+
+## Newly earned medal / unlock to animate on the campaign map, once.
+func consume_celebration() -> Dictionary:
+	var celebration := _pending_celebration
+	_pending_celebration = {}
+	return celebration
+
+static func _blank_entry() -> Dictionary:
+	return {"completed": false, "medal": false, "reward_claimed": false, "wins": 0}
+
+## Read-only lookup; never creates entries. {} when the level was never won.
+func _peek(level_id: int, difficulty: int) -> Dictionary:
+	var level_entry: Variant = _level_progress.get(str(level_id), null)
+	if typeof(level_entry) != TYPE_DICTIONARY:
+		return {}
+	var value: Variant = (level_entry as Dictionary).get(DifficultyPresets.key_for(difficulty), null)
+	if typeof(value) != TYPE_DICTIONARY:
+		return {}
+	return value as Dictionary
+
+## Writable entry for one level/difficulty (created on demand).
+func _entry(level_id: int, difficulty: int) -> Dictionary:
+	var key := str(level_id)
+	if typeof(_level_progress.get(key, null)) != TYPE_DICTIONARY:
+		_level_progress[key] = {}
+	var level_entry: Dictionary = _level_progress[key]
+	var difficulty_key := DifficultyPresets.key_for(difficulty)
+	if typeof(level_entry.get(difficulty_key, null)) != TYPE_DICTIONARY:
+		level_entry[difficulty_key] = _blank_entry()
+	return level_entry[difficulty_key]
+
+# --- Tutorial --------------------------------------------------------------
 
 func get_tutorial_step() -> int:
 	return _tutorial_step
@@ -136,56 +534,241 @@ func skip_tutorial() -> void:
 	_tutorial_skipped = true
 	_save_progress()
 
-func get_difficulty() -> int:
-	return _difficulty
+# --- Persistence -----------------------------------------------------------
 
-func set_difficulty(value: int) -> void:
-	var clamped := clampi(value, 0, 2)
-	if clamped == _difficulty:
-		return
-	_difficulty = clamped
+# --- Shop cosmetics --------------------------------------------------------
+
+## Free items (default color / plain pattern) are always owned.
+func is_cosmetic_owned(id: String) -> bool:
+	return Cosmetics.has_item(id) and (Cosmetics.is_free(id) or _owned_cosmetics.has(id))
+
+func is_cosmetic_equipped(id: String) -> bool:
+	return id == _equipped_color or id == _equipped_pattern or id == _equipped_tower
+
+func get_equipped_color_id() -> String:
+	return _equipped_color
+
+func get_equipped_pattern_id() -> String:
+	return _equipped_pattern
+
+func get_equipped_tower_id() -> String:
+	return _equipped_tower
+
+func get_cosmetic_price(id: String) -> int:
+	return int(Cosmetics.get_item(id).get("price", 0))
+
+## Spends coins, marks the item owned and equips it right away.
+## Returns {"ok": bool, "reason": "" | "unknown" | "owned" | "coins"}.
+func buy_cosmetic(id: String) -> Dictionary:
+	if not Cosmetics.has_item(id):
+		return {"ok": false, "reason": "unknown"}
+	if is_cosmetic_owned(id):
+		return {"ok": false, "reason": "owned"}
+	var price: int = get_cosmetic_price(id)
+	if _coins < price:
+		return {"ok": false, "reason": "coins"}
+	_coins -= price
+	_owned_cosmetics.append(id)
+	_equip_slot(id)
 	_save_progress()
+	wallet_changed.emit(_coins, _gems)
+	cosmetics_changed.emit()
+	return {"ok": true, "reason": ""}
+
+## Equips an owned item in its slot (color or pattern). False if not owned.
+func equip_cosmetic(id: String) -> bool:
+	if not is_cosmetic_owned(id):
+		return false
+	if is_cosmetic_equipped(id):
+		return true
+	_equip_slot(id)
+	_save_progress()
+	cosmetics_changed.emit()
+	return true
+
+func _equip_slot(id: String) -> void:
+	var slot: String = Cosmetics.slot_of(id)
+	if slot == Cosmetics.TYPE_PATTERN:
+		_equipped_pattern = id
+	elif slot == Cosmetics.TYPE_TOWER:
+		_equipped_tower = id
+	else:
+		_equipped_color = id
+	_apply_cosmetics()
+
+## Pushes the equipped look to TeamColors (towers, soldiers, territory, HUD).
+func _apply_cosmetics() -> void:
+	var item: Dictionary = Cosmetics.get_item(_equipped_color)
+	if item.is_empty():
+		item = Cosmetics.get_item(Cosmetics.DEFAULT_COLOR)
+	var primary: Color = item["primary"]
+	var secondary: Color = item.get("secondary", primary)
+	var two_tone: bool = String(item["type"]) == Cosmetics.TYPE_TWO_TONE
+	TeamColors.set_player_look(primary, secondary, two_tone, _equipped_pattern)
+	TeamColors.set_player_tower(_equipped_tower)
+
+func _load_cosmetics(value: Variant) -> void:
+	var owned: Array[String] = []
+	_owned_cosmetics = owned
+	_equipped_color = Cosmetics.DEFAULT_COLOR
+	_equipped_pattern = Cosmetics.DEFAULT_PATTERN
+	_equipped_tower = Cosmetics.DEFAULT_TOWER
+	if typeof(value) != TYPE_DICTIONARY:
+		return
+	var dict: Dictionary = value
+	var owned_value: Variant = dict.get("owned", [])
+	if typeof(owned_value) == TYPE_ARRAY:
+		for v in owned_value:
+			var id: String = str(v)
+			if Cosmetics.has_item(id) and not Cosmetics.is_free(id) and not owned.has(id):
+				owned.append(id)
+	_owned_cosmetics = owned
+	var color_id: String = str(dict.get("color", Cosmetics.DEFAULT_COLOR))
+	if is_cosmetic_owned(color_id) and Cosmetics.slot_of(color_id) == Cosmetics.TYPE_COLOR:
+		_equipped_color = color_id
+	var pattern_id: String = str(dict.get("pattern", Cosmetics.DEFAULT_PATTERN))
+	if is_cosmetic_owned(pattern_id) and Cosmetics.slot_of(pattern_id) == Cosmetics.TYPE_PATTERN:
+		_equipped_pattern = pattern_id
+	var tower_id: String = str(dict.get("tower", Cosmetics.DEFAULT_TOWER))
+	if is_cosmetic_owned(tower_id) and Cosmetics.slot_of(tower_id) == Cosmetics.TYPE_TOWER:
+		_equipped_tower = tower_id
+
+## TEMPORARY developer helper (shop "DEV +1000" button, debug runs only).
+func dev_add_coins(amount: int) -> void:
+	if not OS.is_debug_build():
+		return
+	_coins = maxi(0, _coins + amount)
+	_save_progress()
+	wallet_changed.emit(_coins, _gems)
+
+## Test hook: switch to another save file and reload from it, so automated
+## tests never touch the player's real progress.
+func use_save_path(path: String) -> void:
+	_store = ProgressStore.new(path)
+	_reset_state()
+	_load_progress()
+	_apply_cosmetics()
+	progression_changed.emit()
+	wallet_changed.emit(_coins, _gems)
+	cosmetics_changed.emit()
+
+func get_save_path() -> String:
+	return _store.path if _store != null else SAVE_PATH
+
+func _reset_state() -> void:
+	var ids: Array[int] = [1]
+	_unlocked_ids = ids
+	_tutorial_step = 0
+	_tutorial_skipped = false
+	_difficulty = DifficultyPresets.Level.NORMAL
+	_coins = 0
+	_gems = 0
+	_level_progress = {}
+	_pending_celebration = {}
+	_focus_level_id = -1
+	_extra_save = {}
+	_load_cosmetics({})
 
 func _save_progress() -> void:
+	if _store == null:
+		return
 	var data := {
 		"unlocked": _unlocked_ids,
+		"highest_unlocked": get_highest_unlocked_level_id(),
 		"tutorial_step": _tutorial_step,
 		"tutorial_skipped": _tutorial_skipped,
 		"difficulty": _difficulty,
+		"coins": _coins,
+		"gems": _gems,
+		"levels": _level_progress,
+		"cosmetics": {"owned": _owned_cosmetics, "color": _equipped_color, "pattern": _equipped_pattern, "tower": _equipped_tower},
 	}
-	var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
-	if file == null:
-		push_warning("CampaignManager: failed to open save file for writing (err %d)" % FileAccess.get_open_error())
-		return
-	file.store_string(JSON.stringify(data))
-	file.close()
+	# System-owned sections (settlement, ...) are written only once they exist,
+	# so a player who never opens the village keeps the exact old save file.
+	if not _extra_save.is_empty():
+		data["extra"] = _extra_save
+	_store.save_data(data)
 
+## Loads any save version. Version 1 files (before medals) only had
+## unlocked / tutorial / difficulty; every newer key is optional, so old saves
+## keep their tutorial state and start with no medals or coins. Level access
+## is re-derived from saved victories (per-difficulty unlock rule).
 func _load_progress() -> void:
-	if not FileAccess.file_exists(SAVE_PATH):
+	var parsed := _store.load_data()
+	if parsed.is_empty():
 		return
-	var file := FileAccess.open(SAVE_PATH, FileAccess.READ)
-	if file == null:
-		push_warning("CampaignManager: failed to open save file for reading (err %d)" % FileAccess.get_open_error())
-		return
-	var text := file.get_as_text()
-	file.close()
-	var parsed = JSON.parse_string(text)
-	if typeof(parsed) == TYPE_DICTIONARY and parsed.has("unlocked"):
-		var loaded_ids: Array[int] = []
-		for v in parsed["unlocked"]:
-			if typeof(v) == TYPE_FLOAT or typeof(v) == TYPE_INT:
+	var loaded_ids: Array[int] = []
+	var unlocked_value: Variant = parsed.get("unlocked", [])
+	if typeof(unlocked_value) == TYPE_ARRAY:
+		for v in unlocked_value:
+			if _is_number(v) and int(v) > 0 and not loaded_ids.has(int(v)):
 				loaded_ids.append(int(v))
-		if loaded_ids.size() > 0:
-			_unlocked_ids = loaded_ids
-	if parsed.has("tutorial_step"):
-		var step_value = parsed["tutorial_step"]
-		if typeof(step_value) == TYPE_FLOAT or typeof(step_value) == TYPE_INT:
-			_tutorial_step = int(step_value)
-	if parsed.has("tutorial_skipped"):
-		_tutorial_skipped = bool(parsed["tutorial_skipped"])
-	if parsed.has("difficulty"):
-		var difficulty_value = parsed["difficulty"]
-		if typeof(difficulty_value) == TYPE_FLOAT or typeof(difficulty_value) == TYPE_INT:
-			_difficulty = clampi(int(difficulty_value), 0, 2)
-	if not _unlocked_ids.has(1):
-		_unlocked_ids.append(1) # Level 1 must always be unlocked.
+	if loaded_ids.size() > 0:
+		_unlocked_ids = loaded_ids
+	_tutorial_step = maxi(0, _as_int(parsed.get("tutorial_step", 0), 0))
+	_tutorial_skipped = _as_bool(parsed.get("tutorial_skipped", false))
+	_difficulty = DifficultyPresets.clamp_level(_as_int(parsed.get("difficulty", 1), 1))
+	_coins = maxi(0, _as_int(parsed.get("coins", 0), 0))
+	_gems = maxi(0, _as_int(parsed.get("gems", 0), 0))
+	_level_progress = {}
+	var levels_value: Variant = parsed.get("levels", {})
+	if typeof(levels_value) == TYPE_DICTIONARY:
+		var levels_dict: Dictionary = levels_value
+		for level_key in levels_dict:
+			var level_id := str(level_key).to_int()
+			var raw: Variant = levels_dict[level_key]
+			if level_id <= 0 or typeof(raw) != TYPE_DICTIONARY:
+				continue
+			var raw_dict: Dictionary = raw
+			for d in DifficultyPresets.COUNT:
+				var source: Variant = raw_dict.get(DifficultyPresets.key_for(d), null)
+				if typeof(source) != TYPE_DICTIONARY:
+					continue
+				var src: Dictionary = source
+				# A medal only ever comes from a victory, so either flag means won.
+				if not (_as_bool(src.get("completed", false)) or _as_bool(src.get("medal", false))):
+					continue
+				var entry := _entry(level_id, d)
+				entry["completed"] = true
+				entry["medal"] = true
+				# Missing flag on a won entry = already paid (never pay twice).
+				entry["reward_claimed"] = _as_bool(src.get("reward_claimed", true))
+				entry["wins"] = maxi(1, _as_int(src.get("wins", 1), 1))
+	# Access is decided only by the per-difficulty rule (saved victories); the
+	# legacy "unlocked" list is rebuilt from it, so old saves that listed
+	# levels without any victory get those levels locked again.
+	_refresh_unlocked_ids()
+	# Shop cosmetics (optional key; older saves keep the default look).
+	_load_cosmetics(parsed.get("cosmetics", {}))
+	# Other systems' sections (optional key; missing on old saves).
+	_extra_save = {}
+	var extra_value: Variant = parsed.get("extra", {})
+	if typeof(extra_value) == TYPE_DICTIONARY:
+		for key in (extra_value as Dictionary):
+			var section: Variant = (extra_value as Dictionary)[key]
+			if typeof(section) == TYPE_DICTIONARY:
+				_extra_save[str(key)] = (section as Dictionary).duplicate(true)
+
+func _load_reward_config() -> RewardConfigScript:
+	if ResourceLoader.exists(REWARD_CONFIG_PATH):
+		var config := load(REWARD_CONFIG_PATH) as RewardConfigScript
+		if config != null:
+			return config
+	push_warning("CampaignManager: reward config missing, using defaults")
+	return RewardConfigScript.new()
+
+static func _is_number(v: Variant) -> bool:
+	return typeof(v) == TYPE_INT or typeof(v) == TYPE_FLOAT
+
+static func _as_int(v: Variant, fallback: int) -> int:
+	if _is_number(v):
+		return int(v)
+	return fallback
+
+static func _as_bool(v: Variant) -> bool:
+	match typeof(v):
+		TYPE_BOOL:
+			return v
+		TYPE_INT, TYPE_FLOAT:
+			return v != 0
+	return false

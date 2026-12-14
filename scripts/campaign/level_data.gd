@@ -2,16 +2,32 @@ class_name LevelData
 extends Resource
 ## Static definition for a single campaign level entry.
 ##
-## Adding a new level to the campaign only requires one more LevelData
-## instance appended to CampaignManager's level list — menu scenes read
-## this data and build their UI dynamically, so no menu script needs to
-## change when a level is added (Phase 1 requirement 12).
+## CampaignManager builds one LevelData per resources/levels/level_NN.tres and
+## copies the layout's name, description and reward overrides into it, so
+## menu scenes read this data and build their UI dynamically; no menu script
+## changes when a level is added.
 
+## Stable level id (the NN in level_NN.tres). Progress is saved by this id.
 @export var id: int = 0
+## "Level N".
 @export var display_name: String = "Level"
-## res:// path to the gameplay scene. May be empty for levels that do not
-## have gameplay content yet (they can still appear locked in the menu).
+## Level name from the layout (e.g. "Twin Fords"); empty when not set.
+@export var title: String = ""
+## Short description from the layout; may be empty.
+@export var description: String = ""
+## res:// path to the gameplay scene. Empty for placeholder levels that do
+## not have gameplay content yet (shown as "coming soon").
 @export var scene_path: String = ""
-## res:// path to the LevelLayout resource (towers, map size...). Empty for
-## placeholder levels without gameplay yet.
+## res:// path to the LevelLayout resource. Empty for placeholders.
 @export var layout_path: String = ""
+## Optional reward overrides [Easy, Normal, Hard] copied from the layout.
+## Values <= 0 (or missing) use the central RewardConfig.
+@export var reward_coins: PackedInt32Array = PackedInt32Array()
+@export var reward_gems: PackedInt32Array = PackedInt32Array()
+
+func is_playable() -> bool:
+	return not scene_path.is_empty()
+
+## "Twin Fords" when the layout has a name, otherwise "Level N".
+func get_title() -> String:
+	return title if not title.is_empty() else display_name

@@ -16,6 +16,10 @@ const DifficultyPresets := preload("res://scripts/core/difficulty.gd")
 @export var decision_interval := 4.0
 @export var minimum_force := 6
 @export var force_ratio := 1.25
+## Which faction this controller plays (ENEMY or ENEMY2). Every tower not
+## owned by this faction is a valid target, so two AIs on the same map also
+## fight each other (free-for-all).
+@export var owner_id: int = TowerData.Owner.ENEMY
 
 var _tower_manager: Node
 var _target_id := -1
@@ -49,7 +53,7 @@ func _on_decision() -> void:
 	var mine: Array = []
 	var candidates: Array = []
 	for tower in _tower_manager.get_towers():
-		if tower.owner_type == TowerData.Owner.ENEMY:
+		if tower.owner_type == owner_id:
 			mine.append(tower)
 		else:
 			candidates.append(tower)

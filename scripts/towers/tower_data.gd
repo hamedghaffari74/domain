@@ -7,7 +7,10 @@ extends Resource
 ## separate from tower visuals). Mirrors the LevelData/CampaignManager
 ## split from Phase 1.
 
-enum Owner { NEUTRAL, PLAYER, ENEMY }
+## ENEMY2 is a second, independent enemy faction (levels 7+). It is hostile
+## to the player AND to ENEMY (free-for-all). Values 0..2 are unchanged so
+## existing level resources stay valid.
+enum Owner { NEUTRAL, PLAYER, ENEMY, ENEMY2 }
 
 @export var id: int = 0
 @export var owner_type: Owner = Owner.NEUTRAL

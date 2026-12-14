@@ -17,7 +17,11 @@ pick the project up quickly.
   `C:\Users\epmpc6\Downloads\Godot_v4.7.2-stable_win64.exe\Godot_v4.7.2-stable_win64_console.exe`
   (that path is a directory; the `.exe` with the same name is inside it)
 - Main scene: `res://scenes/menus/main_menu.tscn` (set in `project.godot`).
-- Autoload: `CampaignManager` (`res://scripts/campaign/campaign_manager.gd`).
+- Autoloads, in order: `AudioManager` (`res://scripts/audio/audio_manager.gd`),
+  `GameSettings` (`res://scripts/core/game_settings.gd`), `CampaignManager`
+  (`res://scripts/campaign/campaign_manager.gd`). AudioManager must stay first so
+  GameSettings can apply bus volumes at startup; CampaignManager stays last.
+- Audio bus layout: `default_bus_layout.tres` (Master, Music, SFX, UI; all children send to Master).
 
 ## Standing process agreement
 
@@ -48,26 +52,42 @@ PowerShell `*>` to a log file, then read the log separately. Do **not** pass the
 
 ```
 scenes/
-  menus/      main_menu, campaign_select, level_button
+  menus/      main_menu.tscn (background/layout/buttons + settings overlay instance),
+              settings_panel.tscn (empty Control + script; panel built in code),
+              campaign_select (root Control only; UI built in code)
   levels/     level.tscn (the ONE shared scene used by every level; levels differ only by data)
   ui/         hud.tscn, tutorial.tscn, result_screen.tscn (shared UI scenes instanced by level.tscn)
   towers/     tower.tscn (body/crown/flag/label/highlight ring)
   soldiers/   soldier.tscn (small capsule unit)
 scripts/
-  core/       game_config.gd (GameConfig Resource: all balancing values), map_camera.gd (aspect-fit level camera,
+  audio/      audio_manager.gd (autoload: buses, music fades, UI/SFX pools + cooldowns, button wiring)
+  core/       game_settings.gd (autoload: settings values, persistence, display/audio/tooltips apply),
+              game_config.gd (GameConfig Resource: all balancing values), map_camera.gd (aspect-fit level camera,
               configure(map_size, center)), difficulty.gd (enemy presets), team_colors.gd (single team palette)
   levels/     level_controller.gd (shared level controller), level_layout.gd (LevelLayout Resource),
               tower_spawn.gd (TowerSpawn Resource), map_board.gd (ground/water/walls built from map_size)
-  campaign/   level_data.gd, campaign_manager.gd (autoload: levels, unlocks, save, tutorial progress)
-  towers/     tower_data.gd, tower_manager.gd, tower_view.gd
+  campaign/   level_data.gd, campaign_manager.gd (autoload: levels, unlocks, per-difficulty medals/rewards,
+              wallet, save, celebration, shop cosmetics), progress_store.gd (crash-safe JSON v2), reward_config.gd,
+              cosmetics.gd (shop catalog: colors / two-tone / patterns / tower models)
+  towers/     tower_data.gd, tower_manager.gd, tower_view.gd, tower_skins.gd (5 code-built shop tower models)
   soldiers/   soldier.gd (movement only), army_manager.gd (spawn queues + pooling)
   territory/  closed_territory.gd (proximity-grouped, convex-hull cities + labels)
   city/       city_builder.gd (modular medieval buildings), map_scenery.gd (trees/rocks)
   ai/         enemy_ai.gd (simple enemy controller)
-  ui/         main_menu.gd, campaign_select.gd, level_button.gd, hud.gd, result_screen.gd, tutorial.gd
+  ui/         main_menu.gd, menu_background.gd (animated code-drawn title backdrop),
+              menu_emblem.gd (code-drawn crest), settings_panel.gd (Audio/Display/Gameplay overlay),
+              campaign_select.gd (scroll/inertia/input), campaign_map.gd (map drawing),
+              map_decor.gd, cloud_layer.gd, level_panel.gd, map_preview.gd, ui_art.gd (vector icons/styles,
+              button focus ring + hover animation helpers), game_icon.gd, hud.gd,
+              result_screen.gd (victory screen), tutorial.gd, shop_panel.gd (shop overlay, built in code),
+              cosmetic_swatch.gd (code-drawn item previews)
+assets/
+  audio/      CREDITS.md, ui/*.ogg (9 interface sounds), sfx/*.ogg (8 gameplay/jingle sounds),
+              music/menu_theme.ogg, music/gameplay_theme.ogg (all CC0, loudness-normalized)
 resources/
-  configs/    game_config.tres (base capacity 20, production 1/s, area formula 100/5, etc.)
-  levels/     level_01.tres ... level_06.tres (one LevelLayout per level, contiguous numbering, auto-discovered)
+  configs/    game_config.tres (base capacity 20, production 1/s, area formula 100/5, etc.),
+              campaign_rewards.tres (central reward table)
+  levels/     level_01.tres ... level_20.tres (one LevelLayout per level, contiguous numbering, auto-discovered)
   ui/         game_theme.tres (shared UI theme; type variations CardSlim, HudCaption, HudDetail)
 ```
 
@@ -121,6 +141,36 @@ resources/
   `unlocked` (array of ids), `tutorial_step` (int), `tutorial_skipped` (bool),
   `difficulty` (int: 0 Easy, 1 Normal, 2 Hard).
   Level 1 is always unlocked. `complete_level(id)` unlocks the next level in list order.
+- **Audio (single entry point):** every sound goes through the `AudioManager` autoload; no screen
+  creates an `AudioStreamPlayer` of its own. Buses: `Master`, `Music`, `SFX`, `UI`. Music:
+  `play_music(&"menu"|&"gameplay")` is a no-op for the track already playing; the old track fades
+  completely out before the new one fades in (`get_active_music_count()` is 1 once settled,
+  `stop_music()` before result jingles). UI: `play_ui(hover|click|open|close|select|confirm|error|
+  toggle|back)` with per-sound cooldowns, hover suppression for 120 ms after a stronger sound, and
+  the same sound restarts instead of stacking. Gameplay: `play_sfx(dispatch|combat|capture|
+  tower_lost|city_formed|test|victory|defeat)` with cooldowns, voice caps and small random pitch.
+  `shutdown()` stops every voice for a clean exit.
+- **Button sounds are automatic:** `AudioManager` connects `node_added` and wires every `BaseButton`
+  (hover, keyboard focus, press; `OptionButton.item_selected` -> select). Per-button overrides via
+  metadata: `set_meta(&"ui_sound", &"confirm"/&"back"/&"select")` for the press sound, `&""` when
+  the screen plays its own result sound, and `set_meta(&"ui_silent", true)` to mute a button.
+  CheckButton/CheckBox default to `toggle`. Keyboard focus only plays hover within 250 ms of a
+  `ui_*` navigation action, so `grab_focus()` from code stays quiet.
+- **Settings:** `GameSettings` (autoload) owns `user://settings.cfg` (ConfigFile), separate from the
+  campaign save. Sections/keys: `audio {master, music, sfx, ui, mute_all}`,
+  `display {fullscreen, resolution, vsync}`, `gameplay {show_tooltips, map_scroll_sensitivity}`.
+  Audio changes apply to the AudioServer immediately; display changes are batched behind Apply
+  (`set_display`), and are disabled on headless/mobile/web (`is_display_configurable()`).
+  Slider drags save on a 0.4 s debounce and on closing Settings; toggles save immediately.
+  `reset_to_defaults(section)` resets one tab and emits `settings_reset`; `setting_changed` is
+  emitted for every change. Tooltips are remembered per Control in meta `_tooltip_text` and can be
+  hidden/restored live. `map_scroll_sensitivity` scales the campaign map wheel impulse (0.25-2.0).
+- **Main menu:** `main_menu.tscn` + `main_menu.gd`; the background (`menu_background.gd`) and crest
+  (`menu_emblem.gd`) are drawn in code (no textures), the background redraws at 30 fps. Buttons
+  Play/Settings/Exit have styled normal/hover/pressed/focus states and a scale hover tween; the
+  intro is a black fade + staggered fade-in. Settings opens `settings_panel.tscn` as a full-screen
+  overlay (Audio/Display/Gameplay tabs, Reset to Default and Back); Esc or a click on the dim closes
+  it. Play fades to `campaign_select.tscn`; Exit stops audio and quits.
 
 ## Status by phase
 
@@ -355,6 +405,159 @@ and the territory race, because enemy `soldiers` are overridden by the difficult
   `level.tscn`: level list size, layout path, tower count, unique ids, in-bounds, start areas —
   ALL PASS. Script/log deleted. Note: `TowerData` capacity field is `max_capacity`.
 
+### Campaign map + progression system (complete, 2026-12-13)
+Report: `CAMPAIGN_MAP_REPORT.md` (Persian). Level selection redesigned as a scrolling low-poly map;
+per-difficulty medals and one-time rewards; new victory screen. Gameplay untouched.
+- **Progression:** `CampaignManager.record_victory(level_id, difficulty)` is the ONLY victory path
+  (called from `level_controller._show_result(true)`). It marks only that difficulty, grants the
+  medal, pays the reward once (`reward_claimed`), unlocks the next level, saves immediately and
+  queues a celebration. Defeat/quit/restart pays nothing.
+- **Save v2** (`user://campaign_progress.json`, via `progress_store.gd`, tmp+bak write):
+  `levels["<id>"]["easy|normal|hard"] = {completed, medal, reward_claimed, wins}`, `coins`, `gems`,
+  `unlocked`, `highest_unlocked`, `tutorial_*`, `difficulty`, `version: 2`. v1 saves migrate
+  (unlocks/tutorial kept, no medals/coins). Keyed by stable level id.
+- **Rewards:** `resources/configs/campaign_rewards.tres` (`RewardConfig`: base_coins 100/200/350,
+  coins_per_level 20/40/70, gems 0/1/3). Per-level overrides: `LevelLayout.reward_coins/reward_gems`.
+  UI always calls `CampaignManager.get_reward(id, d)`; nothing hardcoded in UI.
+- **Medals:** Easy Bronze, Normal Silver, Hard Gold (`ui_art.gd`). Max = playable levels x 3.
+- **Map UI:** `campaign_select.gd` = scroll view (drag, inertia FRICTION 0.05, wheel, drag
+  threshold 12 px so drags never select), top bar (Back, medals, coins, gems), cloud parallax,
+  toast, auto-glide to `get_focus_level_id()`, celebration playback from `consume_celebration()`.
+  `campaign_map.gd` draws everything (hex islands, road, decor, medals, PLAY marker, fog) and only
+  draws rows inside `set_view()`. Locked click = shake + toast. `level_panel.gd` = animated info
+  panel with preview, description, 3 difficulty cards and Play (replaces the old dropdown).
+- **Removed:** `level_button.gd/.tscn` (unused), old GridContainer/OptionButton layout.
+- **Tests:** headless suite (29 checks, ALL PASS): easy win does not mark normal/hard, reward paid
+  once, hard pays its own reward, reload, v1 migration, last-level win, celebration once, map
+  nodes/level_at, panel opens. Visual check with `--write-movie` at 1152x648. Test files deleted.
+
+### Levels 7-11 (two enemies) + per-difficulty unlock (complete, 2026-12-13)
+Report: `LEVELS_07_11_REPORT.md` (Persian). Scope was strictly these two features; nothing else changed.
+- **Second enemy faction:** `TowerData.Owner { NEUTRAL=0, PLAYER=1, ENEMY=2, ENEMY2=3 }` (old values
+  unchanged, old .tres valid). `TowerSpawn.owner_type` export_enum has "Enemy2". ENEMY2 is purple
+  (`TeamColors.ENEMY2 / ENEMY2_SOLDIER / ENEMY2_TERRITORY`, handled in all three `*_for_owner`).
+  `army_manager` makes an ENEMY2 soldier material, `closed_territory` computes ENEMY2 cities,
+  `city_builder` builds ENEMY2 materials.
+- **AI:** `enemy_ai.gd` has `@export var owner_id` (default ENEMY). Every tower not owned by
+  `owner_id` is a candidate, so two AIs fight each other too (free-for-all).
+- **level_controller:** `ENEMY_OWNERS = [ENEMY, ENEMY2]`. `_setup_ais()` uses the scene's `EnemyAI`
+  for ENEMY and creates `EnemyAI2` (script instance) only when the layout has ENEMY2 towers
+  (`_multi_enemy`). Difficulty preset, capacity and production are applied per enemy owner.
+  Victory = player owns all towers. Defeat = enemies together own all towers (identical to old rule on
+  levels 1-6); with two enemies also when the player owns 0 towers (text "You lost all of your towers.").
+- **Levels:** `level_07..11.tres` (Three Crowns 15 towers 3/2/2, Crossroads 17 3/2/2, Pincer 19 3/3/3,
+  Cornered 21 3/4/4, War of Kings 26 3/5/5). Enemy start soldiers still come from the difficulty preset.
+- **Per-difficulty unlock (all levels):** `CampaignManager.is_difficulty_unlocked(id, d)`: first level
+  always open; otherwise previous level must be completed on the SAME d. `is_level_unlocked` = any d
+  open. `get_unlocked_difficulty(id, preferred)` for panel defaults. `start_level` refuses locked d.
+  `record_victory` result adds `unlocked_difficulty` and `level_newly_opened` (also in the celebration).
+  The saved `unlocked` list is rebuilt from victories by `_refresh_unlocked_ids()`; access is derived
+  ONLY from saved wins, so legacy saves with unlocks but no wins relock (user's real save -> only L1).
+- **UI:** `level_panel` locked cards = disabled, grey, lock icon, "Win <prev> on <Difficulty> to
+  unlock"; Play guarded. `campaign_map` draws a small lock over locked medal slots; island unlock
+  animation only when `level_newly_opened`. `campaign_select` toast "<Diff> unlocked on Level N!" and
+  play guard via `is_difficulty_unlocked`. Victory screen names the unlocked difficulty.
+- **Tests:** temp headless suite, 74 checks ALL PASS (11 levels load, ENEMY2 only in 7-11, unlock
+  chain, reload, legacy relock, two AIs with correct owner both dispatch, 2-enemy defeat). Test files,
+  logs and test saves deleted; real save untouched.
+
+### Temporary developer unlock-all button (2026-12-13)
+Report: `DEV_UNLOCK_REPORT.md` (Persian). Campaign map top bar has a debug-only button ("DEV: Unlock All"
+/ "DEV: Locks OFF") in `campaign_select.gd` (`_dev_button`, `_on_dev_unlock_pressed`). It toggles
+`CampaignManager.set_dev_unlock_all(on)` (session var `_dev_unlock_all`, default false, NOT saved;
+`is_dev_unlock_all()` = var and `OS.is_debug_build()`). While on, `is_difficulty_unlocked` is true for
+every known level, so panel/map/start_level locks open. The real rule is `_is_unlocked_by_progress` /
+`_is_level_open_by_progress`, used by `_refresh_unlocked_ids`, `get_highest_unlocked_level_id`,
+`get_current_campaign_level_id` and `record_victory`, so save, celebrations and map current-level stay
+based on real wins. Headless test ALL PASS, real save hash unchanged; test deleted.
+
+### Shop: team colors, patterns and tower models (complete, 2026-12-13)
+Report: `SHOP_REPORT.md` (Persian). The campaign map has a **Shop** button (`campaign_select.gd`: `_shop`,
+ui_cancel closes it). `shop_panel.gd` is a code-built overlay with tabs Colors / Two-Tone / Patterns /
+Towers, a 5-column card grid, a preview swatch + label ("Your look: <color> + <pattern> | Tower: <model>")
+and a debug-only "DEV +1000" coins button. Purely cosmetic; gameplay unchanged.
+- **Catalog** `scripts/campaign/cosmetics.gd` (preload, no class_name). Item types: `color` (20, 100 coins),
+  `two_tone` (10, 100 coins), `pattern` (stripes 300, checker 350, dots 400, zigzag 450, diamonds 500),
+  `tower` (keep, wizard, pagoda, crystal, lighthouse at `TOWER_PRICE` 1000). Free defaults: `red`, `none`,
+  `classic`. Slots: color + two_tone share the "color" slot; "pattern" and "tower" are separate
+  (`slot_of`).
+- **State** `CampaignManager`: `buy_cosmetic(id)` -> {ok, reason: unknown|owned|coins} (spends coins,
+  owns, equips, saves, emits `wallet_changed` + `cosmetics_changed`), `equip_cosmetic`, `is_cosmetic_owned`,
+  `is_cosmetic_equipped`, `get_equipped_color_id/pattern_id/tower_id`, `get_cosmetic_price`,
+  `dev_add_coins` (debug builds only). Save key `"cosmetics": {owned, color, pattern, tower}`, optional;
+  `_load_cosmetics` validates ids/slots and falls back to defaults.
+- **Live look** `TeamColors` static vars `player_primary/secondary/two_tone/pattern/soldier/territory/tower`,
+  set by `_apply_cosmetics()` via `set_player_look()` / `set_player_tower()`. Pattern textures are
+  generated `Image`s, cached. Default red keeps the original soldier/territory constants.
+- **Tower models** `scripts/towers/tower_skins.gd`: primitive meshes (cached, shared), per-tower material
+  set from `make_materials()` (keys main/accent/glow/stone/dark/white/lamp). Models stand on the classic
+  plinth (y 0.28) and stay under the label (y 4.55); a child "Spin" node (gems, light beams) is rotated in
+  `TowerView._process` (processing only enabled when a Spin exists). `tower_view.gd` shows the shop
+  model only for PLAYER towers (`_set_model`, `_color_skin`), hides Body/Ledge/Crown/Battlements/FlagPole/
+  Door (Base stays), and pops the scale on change. Enemy/neutral towers always use the classic model.
+- **Tests:** temp headless suites ALL PASS. Models: 5 built, classic hidden, enemy fallback. UI: Towers tab
+  with 6 cards, other tabs 21/10/6. Buy/equip/save/reload: 29 checks on `user://test_shop_progress.json`.
+  Real save hash unchanged; tests and test saves deleted.
+
+### Levels 12-20 (complete, 2026-12-13, data only)
+Report: `LEVELS_12_20_REPORT.md` (Persian). Nine new `LevelLayout` files `level_12..20.tres`; no code,
+scene or menu change. Rewards come from the central table (no overrides). Scenery seeds 20241312..20241320.
+- **12 The Long Valley** 72x28, 17 towers (P/E/E2/N 3/3/0/11): narrow corridor, central neutral fort 24.
+- **13 Iron Siege** 60x40, 21 (3/4/0/14): 4-tower enemy ring around a neutral keep (0,0) of 26; the keep
+  blocks the enemy city at start.
+- **14 Blitz** 46x30, 17 (3/3/3/8): small map, red next to the player.
+- **15 Scattered Lords** 64x40, 23 (4/3/0/16): 4 lone player corner towers (12 each), no player city.
+- **16 Ring of Kingdoms** 60x40, 18 (3/3/3/9): three factions on a ring, central triangle of 18s.
+- **17 The Great Wall** 66x40, 22 (3/4/0/15): wall of 24-26 keeps at x=0, weak gate (0,0) of 6.
+- **18 Archipelago** 68x42, 21 (3/3/3/12): six 3-tower islands.
+- **19 Underdog** 64x38, 22 (2/4/4/12): player has 2 towers and no city vs 4 red + 4 purple.
+- **20 Empire's End** 74x44, 33 (3/6/6/18): two 6-tower empires, central citadel of 26.
+- ENEMY2 levels are now 7-11, 14, 16, 18, 19, 20. Min edge margin 4, min tower gap 5.1.
+- **Tests:** temp headless suite ALL PASS: 20 playable levels, 60 max medals, ids contiguous, positions
+  inside the map, ENEMY2 only where intended, start cities computed with `closed_territory`, unlock
+  chain 11->12 and 19->20 per difficulty, level 20 has no next level, each of 12-20 instantiated for 30
+  frames with the right tower and AI count and no early game over. Real save hash unchanged; test
+  files and test saves deleted.
+
+### Main menu redesign, settings screen and central audio (complete, 2026-12-14)
+Report: `MENU_SETTINGS_AUDIO_REPORT.md` (Persian). Cinematic dark title screen; fully working
+Audio/Display/Gameplay settings; one audio service for the whole game. Gameplay rules untouched.
+- **Main menu:** `scenes/menus/main_menu.tscn`, `scripts/ui/main_menu.gd`. Code-drawn animated
+  backdrop (`menu_background.gd`: navy gradient, stars, dusk glows, two low-poly ridges, drifting
+  mist/embers, vignette, 30 fps redraw), animated gold crest (`menu_emblem.gd`), DOMAIN logo,
+  tagline and Play / Campaign, Settings, Exit. Normal/hover/pressed/focus styles, subtle hover
+  scale, staggered intro over a black fade, fade-to-black on Play/Exit. Play ->
+  `campaign_select.tscn`; Settings -> overlay; Exit -> `AudioManager.shutdown()` + quit.
+  The old "Settings (coming soon)" disabled button is gone.
+- **Settings overlay:** `scenes/menus/settings_panel.tscn` + `scripts/ui/settings_panel.gd`, built
+  in code and opened from the menu (Esc/dim/Back close it). Audio: Master/Music/SFX/UI sliders with
+  live % labels, Mute All, Test SFX (SFX bus). Display: resolution list filtered by the screen,
+  Fullscreen (windowed when off), VSync, Apply, disabled with a note where the OS owns the window.
+  Gameplay: Show tooltips and campaign-map scroll sensitivity (0.25x-2.0x); a note explains the
+  battle camera is auto-fit, so there is no camera sensitivity. Footer: Reset to Default resets the
+  open tab; Back returns to the menu. Tab content fades, keyboard focus follows the active tab.
+- **Audio:** `scripts/audio/audio_manager.gd` + `default_bus_layout.tres` (Master/Music/SFX/UI).
+  Menu/gameplay tracks fade through each other (never audibly layered), UI pool with cooldowns and
+  hover suppression, SFX pool with cooldowns/voice caps. Every BaseButton is auto-wired with hover,
+  keyboard focus and press sounds (metadata overrides documented above). Gameplay hooks:
+  dispatch on successful player dispatch, combat (suppressed on a capture frame), capture/tower_lost
+  from ownership changes, city_formed when the player's city count grows, victory/defeat jingles with
+  music stopped at the result screen.
+- **Settings store:** `scripts/core/game_settings.gd`, `user://settings.cfg`; applied at startup.
+  Audio sliders apply live, drags save on a 0.4 s debounce, display is behind Apply, resets are
+  immediate. `project.godot` autoload order is AudioManager, GameSettings, CampaignManager.
+- **Audio assets:** `assets/audio/{ui,sfx,music}` + `CREDITS.md`; all CC0 (Kenney Interface/Impact/
+  Music Jingles, OpenGameArt "The Field Of Dreams" and "Insistent"). Music normalized to -18 LUFS
+  and re-encoded to Ogg with ffmpeg; no placeholder/silent files.
+- **Tests:** temporary headless suite 53/53 PASS (buses, settings save/load/defaults for all three
+  sections, set_display, music switching/no-op/stop, UI cooldown + hover suppression, SFX cooldown,
+  tooltip hide/restore, menu scene + settings open/close + live slider + reset + Play->Campaign);
+  level audio suite 8/8 PASS (gameplay music, idle silence, combat/capture hooks, capture follow-up
+  suppression, result stop + defeat jingle); real-window display suite 4/4 PASS (1280x720, windowed,
+  fullscreen, restore); visual PNG checks of the menu and all three tabs. Real campaign save hash
+  unchanged. Test scripts/screenshots deleted. Normal windowed run had an empty stderr; headless
+  forced exits can log the engine's Dummy-driver Ogg leak warning (see gotcha 18).
+
 ## Godot gotchas learned (do not reintroduce)
 
 1. **Autoload scripts and global `class_name`:** an autoload that references another script by its
@@ -392,6 +595,30 @@ and the territory race, because enemy `soldiers` are overridden by the difficult
     type is being inferred from a Variant value"). Use explicit types (`var x: float = ...`).
 14. **Movie Maker + headless crashes** (`texture_2d_get`). Visual verification runs without
     `--headless`; only logic tests use `--headless`.
+15. **`-s` scripts must not preload scripts that use autoload globals** (e.g. `shop_panel.gd` uses
+    `CampaignManager`, `main_menu.gd`/`settings_panel.gd` use `AudioManager`/`GameSettings`): the `-s`
+    script compiles before autoload globals exist ("Identifier not found: CampaignManager"). `load()`
+    such scenes/scripts at runtime inside `_process`. `--check-only -s` on these files reports the same
+    false error; the normal project run is the real parse check.
+16. **Test saves leave `.bak` backups.** `ProgressStore` falls back to `<path>.bak` when the main file
+    is missing, so a stale backup from an earlier run silently pre-fills a "fresh" test save. Delete
+    `<path>`, `<path>.bak` and `<path>.tmp` before and after every test.
+17. **Every BaseButton already has sounds.** `AudioManager` auto-wires buttons when they enter the
+    tree. Do not connect extra UI sounds in screen scripts. If a screen plays its own result sound
+    (panel open/close, buy confirm/error), set `button.set_meta(&"ui_sound", &"")`; use
+    `set_meta(&"ui_silent", true)` to mute a button entirely. `UiArt.style_button()` clears the focus
+    style, so call `UiArt.focus_ring(button, color)` after it when keyboard focus must be visible.
+18. **Headless audio exit warning is a Dummy-driver artifact.** An Ogg stream still playing when the
+    engine force-quits with `--quit-after` can log 4 leaked playback objects / 2 resources at exit.
+    `AudioManager.shutdown()` is called on exit and the game stops music first; a normal windowed run
+    (real audio driver) exits with empty stderr. Only headless test harnesses see the warning; do not
+    "fix" gameplay code for it.
+19. **Settings tests must redirect `GameSettings.save_path`** (e.g. `user://settings_test.cfg`) before
+    changing values, and restore `GameSettings.SAVE_PATH` + `load_settings()` at the end. The real
+    settings file is `user://settings.cfg`; the real campaign save is untouched by settings work.
+20. **Volume sliders apply live but persist on a debounce.** `GameSettings.set_value(..., persist:
+    false)` + `save_settings()` on close is intentional; do not save the ConfigFile on every
+    `value_changed` during a drag.
 
 ## Verification approach
 
@@ -404,7 +631,11 @@ and the territory race, because enemy `soldiers` are overridden by the difficult
   verify the rendered cities (deleted afterwards).
 - Visual checks are rendered with `--write-movie <dir>/shot.png` while running the level scene,
   then inspected as PNG frames. `--headless` must NOT be used for movie capture.
-- Current status: targeted 13 + regression 75 = 88 checks, all passing (2026-12-07).
+- Historical: targeted 13 + regression 75 = 88 checks, all passing (2026-12-07).
+- Current status (2026-12-14): menu/settings/audio suite 53/53, level audio 8/8, display 4/4,
+  visual PNG checks of the menu and all three settings tabs; real campaign save hash unchanged.
+  Test scripts, test saves and screenshots are deleted after the phase. Settings-only tests use
+  `user://settings_test.cfg`; they must never write `user://settings.cfg`.
 
 ### UI/camera refresh (2026-12-10, corrective)
 - **Camera:** new `scripts/core/map_camera.gd` attached to `MapCamera`. It centers the tilted
@@ -425,20 +656,57 @@ and the territory race, because enemy `soldiers` are overridden by the difficult
 
 To add a new campaign level:
 1. Copy the last `resources/levels/level_XX.tres` to the next free number (no gaps; currently
-   `level_07.tres`).
-2. Edit `map_size`, the `TowerSpawn` list (unique contiguous ids, owner 0/1/2, position, soldiers),
+   `level_21.tres`).
+2. Edit `map_size`, the `TowerSpawn` list (unique contiguous ids, owner 0/1/2/3 where 3 = second
+   enemy; a second AI is created automatically when owner 3 exists, position, soldiers),
    `scenery_seed`; keep `show_tutorial = false`.
 3. Check city geometry against `closed_territory.gd` (distance 17, convex hull, foreign tower
-   blocks the city). `CampaignManager` discovers the file; victory unlocks the next level
-   automatically. No code, scene or menu change.
+   blocks the city). `CampaignManager` discovers the file; a victory on difficulty d unlocks the
+   next level on that same d automatically. No code, scene or menu change.
+4. Set `display_name` and `description` in the layout (shown on the map and the level panel).
+   Optional `reward_coins` / `reward_gems` ([Easy, Normal, Hard], 0 = central table). The campaign
+   map grows by itself (one island per level, NODE_SPACING 220).
+
+To change rewards globally edit `resources/configs/campaign_rewards.tres`.
+
+To add a shop item:
+- Color / two-tone / pattern: add a row to `ITEMS` in `scripts/campaign/cosmetics.gd` (a new pattern
+  also needs its texture painter in `TeamColors.pattern_texture`).
+- Tower model: add the id to `MODELS` in `scripts/towers/tower_skins.gd`, write a `_build_<id>` builder
+  (use the material keys, stand on `PLINTH`, stay below y 4.55, optional "Spin" child), call it from
+  `build()`, add a `"tower"` item in `cosmetics.gd`, and optionally a silhouette in
+  `cosmetic_swatch.gd::_draw_tower()` (unknown ids draw the classic silhouette).
+
+To add music / sounds:
+- Put the file in `assets/audio/music|ui|sfx`, add an entry to `MUSIC_TRACKS`, `UI_SOUNDS` or
+  `SFX_SOUNDS` in `scripts/audio/audio_manager.gd` (path, dB, cooldown; SFX also pitch/voices),
+  then call `AudioManager.play_music(&"id")` / `play_ui` / `play_sfx`. Update `CREDITS.md` (CC0 or
+  a compatible license only). Music files should be Ogg Vorbis, loopable and loudness-normalized.
+- UI sounds are already automatic for buttons; only call `play_ui` for non-button events.
+
+To add a setting:
+- Add a default under `DEFAULTS` in `scripts/core/game_settings.gd`, extend `_sanitize` if the type
+  needs clamping, add a row/control in `settings_panel.gd` and refresh logic; call
+  `GameSettings.set_value(section, key, value)` (persist false + `_queue_save()` for drags).
+  Save keys are section/key pairs in `user://settings.cfg`; resets use `reset_to_defaults(section)`.
 
 ## Release checklist / known limitations
 
-- Difficulty is chosen on the campaign screen and stored in the save file; default is Normal.
+- Optional: remove the temporary DEV unlock button from `campaign_select.gd` (hidden and inactive
+  in release exports anyway).
+- Optional: remove the temporary "DEV +1000" coins button from `shop_panel.gd` (`_build` header block,
+  `_on_dev_coins_pressed`) and `CampaignManager.dev_add_coins` (both debug-only already).
+- Difficulty is chosen per level in the level panel (difficulty cards) and the last choice is
+  stored in the save file; default is Normal. Each difficulty has its own medal and reward.
 - Half dispatch is a global rule (player and AI); an army never sends more than half a garrison.
-- Levels 1-6 are playable (data-only layouts); ids up to `MIN_LISTED_LEVELS` without a layout
+- Levels 1-20 are playable (data-only layouts; 7-11, 14, 16, 18, 19 and 20 have two enemy factions). Each level/difficulty
+  unlocks only after winning the previous level on the same difficulty. Ids up to `MIN_LISTED_LEVELS` without a layout
   would show "not available yet" (none currently).
-- No audio, settings screen, or multiplayer yet (explicitly out of scope so far).
+- Audio, the main-menu settings screen and music/UI/SFX management are implemented (2026-12-14).
+  No multiplayer yet. All audio is CC0 (see `assets/audio/CREDITS.md`).
+- The settings screen has no language option yet: the project is English-only. Camera sensitivity
+  is intentionally absent because the battle camera is auto-fitted; map wheel sensitivity is the
+  gameplay-facing substitute.
 - AI is intentionally simple; no strategic planning.
 - Territory uses the outer-perimeter rule: one tower or two towers never claim land; 3+ nearby
   same-owner towers fill their convex hull as one unified city; interior same-owner towers are

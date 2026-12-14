@@ -25,6 +25,7 @@ const TeamColors := preload("res://scripts/core/team_colors.gd")
 
 func _ready() -> void:
 	_back_button.pressed.connect(_on_back_button_pressed)
+	_back_button.set_meta(&"ui_sound", &"back")
 	_tint_territory_bar()
 
 ## The territory bar shows the player's share, so it uses the player's team
@@ -34,7 +35,7 @@ func _tint_territory_bar() -> void:
 	if fill == null:
 		return
 	var tinted := fill.duplicate() as StyleBoxFlat
-	tinted.bg_color = TeamColors.PLAYER
+	tinted.bg_color = TeamColors.player_primary
 	_territory_bar.add_theme_stylebox_override("fill", tinted)
 
 func update_stats(stats: Dictionary) -> void:
