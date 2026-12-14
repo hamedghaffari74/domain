@@ -1,0 +1,222 @@
+[gd_resource type="Resource" script_class="LevelLayout" load_steps=39 format=3]
+
+[ext_resource type="Script" path="res://scripts/levels/level_layout.gd" id="1"]
+[ext_resource type="Script" path="res://scripts/levels/tower_spawn.gd" id="2"]
+[ext_resource type="Script" path="res://scripts/levels/wall_segment.gd" id="3"]
+
+[sub_resource type="Resource" id="Wall_1"]
+script = ExtResource("3")
+start = Vector2(-20, -1)
+end = Vector2(-6, -1)
+
+[sub_resource type="Resource" id="Wall_2"]
+script = ExtResource("3")
+start = Vector2(6, -1)
+end = Vector2(20, -1)
+
+[sub_resource type="Resource" id="Wall_3"]
+script = ExtResource("3")
+start = Vector2(-30, 10)
+end = Vector2(-14, 10)
+
+[sub_resource type="Resource" id="Wall_4"]
+script = ExtResource("3")
+start = Vector2(14, 10)
+end = Vector2(30, 10)
+
+[sub_resource type="Resource" id="Wall_5"]
+script = ExtResource("3")
+start = Vector2(-6, -14)
+end = Vector2(6, -14)
+
+[sub_resource type="Resource" id="Tower_1"]
+script = ExtResource("2")
+id = 1
+owner_type = 1
+position = Vector2(0, 18)
+soldiers = 14
+[sub_resource type="Resource" id="Tower_2"]
+script = ExtResource("2")
+id = 2
+owner_type = 1
+position = Vector2(-10, 17)
+soldiers = 11
+[sub_resource type="Resource" id="Tower_3"]
+script = ExtResource("2")
+id = 3
+owner_type = 1
+position = Vector2(10, 17)
+soldiers = 11
+[sub_resource type="Resource" id="Tower_4"]
+script = ExtResource("2")
+id = 4
+owner_type = 2
+position = Vector2(-24, -16)
+soldiers = 15
+[sub_resource type="Resource" id="Tower_5"]
+script = ExtResource("2")
+id = 5
+owner_type = 2
+position = Vector2(-16, -18)
+soldiers = 12
+[sub_resource type="Resource" id="Tower_6"]
+script = ExtResource("2")
+id = 6
+owner_type = 2
+position = Vector2(-30, -10)
+soldiers = 11
+[sub_resource type="Resource" id="Tower_7"]
+script = ExtResource("2")
+id = 7
+owner_type = 3
+position = Vector2(24, -16)
+soldiers = 15
+[sub_resource type="Resource" id="Tower_8"]
+script = ExtResource("2")
+id = 8
+owner_type = 3
+position = Vector2(16, -18)
+soldiers = 12
+[sub_resource type="Resource" id="Tower_9"]
+script = ExtResource("2")
+id = 9
+owner_type = 3
+position = Vector2(30, -10)
+soldiers = 11
+[sub_resource type="Resource" id="Tower_10"]
+script = ExtResource("2")
+id = 10
+owner_type = 0
+position = Vector2(0, 4)
+soldiers = 12
+[sub_resource type="Resource" id="Tower_11"]
+script = ExtResource("2")
+id = 11
+owner_type = 0
+position = Vector2(-12, 4)
+soldiers = 9
+[sub_resource type="Resource" id="Tower_12"]
+script = ExtResource("2")
+id = 12
+owner_type = 0
+position = Vector2(12, 4)
+soldiers = 9
+[sub_resource type="Resource" id="Tower_13"]
+script = ExtResource("2")
+id = 13
+owner_type = 0
+position = Vector2(-24, 4)
+soldiers = 8
+[sub_resource type="Resource" id="Tower_14"]
+script = ExtResource("2")
+id = 14
+owner_type = 0
+position = Vector2(24, 4)
+soldiers = 8
+[sub_resource type="Resource" id="Tower_15"]
+script = ExtResource("2")
+id = 15
+owner_type = 0
+position = Vector2(-32, 16)
+soldiers = 7
+[sub_resource type="Resource" id="Tower_16"]
+script = ExtResource("2")
+id = 16
+owner_type = 0
+position = Vector2(32, 16)
+soldiers = 7
+[sub_resource type="Resource" id="Tower_17"]
+script = ExtResource("2")
+id = 17
+owner_type = 0
+position = Vector2(-20, 16)
+soldiers = 7
+[sub_resource type="Resource" id="Tower_18"]
+script = ExtResource("2")
+id = 18
+owner_type = 0
+position = Vector2(20, 16)
+soldiers = 7
+[sub_resource type="Resource" id="Tower_19"]
+script = ExtResource("2")
+id = 19
+owner_type = 0
+position = Vector2(-8, -8)
+soldiers = 10
+[sub_resource type="Resource" id="Tower_20"]
+script = ExtResource("2")
+id = 20
+owner_type = 0
+position = Vector2(8, -8)
+soldiers = 10
+[sub_resource type="Resource" id="Tower_21"]
+script = ExtResource("2")
+id = 21
+owner_type = 0
+position = Vector2(-20, -8)
+soldiers = 9
+[sub_resource type="Resource" id="Tower_22"]
+script = ExtResource("2")
+id = 22
+owner_type = 0
+position = Vector2(20, -8)
+soldiers = 9
+[sub_resource type="Resource" id="Tower_23"]
+script = ExtResource("2")
+id = 23
+owner_type = 0
+position = Vector2(0, -8)
+soldiers = 12
+[sub_resource type="Resource" id="Tower_24"]
+script = ExtResource("2")
+id = 24
+owner_type = 0
+position = Vector2(-30, -2)
+soldiers = 7
+[sub_resource type="Resource" id="Tower_25"]
+script = ExtResource("2")
+id = 25
+owner_type = 0
+position = Vector2(30, -2)
+soldiers = 7
+[sub_resource type="Resource" id="Tower_26"]
+script = ExtResource("2")
+id = 26
+owner_type = 0
+position = Vector2(0, -18)
+soldiers = 14
+[sub_resource type="Resource" id="Tower_27"]
+script = ExtResource("2")
+id = 27
+owner_type = 0
+position = Vector2(-12, -18)
+soldiers = 7
+[sub_resource type="Resource" id="Tower_28"]
+script = ExtResource("2")
+id = 28
+owner_type = 0
+position = Vector2(12, -18)
+soldiers = 7
+[sub_resource type="Resource" id="Tower_29"]
+script = ExtResource("2")
+id = 29
+owner_type = 0
+position = Vector2(-32, 8)
+soldiers = 6
+[sub_resource type="Resource" id="Tower_30"]
+script = ExtResource("2")
+id = 30
+owner_type = 0
+position = Vector2(32, 8)
+soldiers = 6
+
+[resource]
+script = ExtResource("1")
+map_size = Vector2(76, 46)
+towers = [SubResource("Tower_1"), SubResource("Tower_2"), SubResource("Tower_3"), SubResource("Tower_4"), SubResource("Tower_5"), SubResource("Tower_6"), SubResource("Tower_7"), SubResource("Tower_8"), SubResource("Tower_9"), SubResource("Tower_10"), SubResource("Tower_11"), SubResource("Tower_12"), SubResource("Tower_13"), SubResource("Tower_14"), SubResource("Tower_15"), SubResource("Tower_16"), SubResource("Tower_17"), SubResource("Tower_18"), SubResource("Tower_19"), SubResource("Tower_20"), SubResource("Tower_21"), SubResource("Tower_22"), SubResource("Tower_23"), SubResource("Tower_24"), SubResource("Tower_25"), SubResource("Tower_26"), SubResource("Tower_27"), SubResource("Tower_28"), SubResource("Tower_29"), SubResource("Tower_30")]
+walls = [SubResource("Wall_1"), SubResource("Wall_2"), SubResource("Wall_3"), SubResource("Wall_4"), SubResource("Wall_5")]
+display_name = "Last Stronghold"
+description = "The final stronghold is layered with walls and two enemy crowns. Break each line, seize the gates, and claim the kingdom."
+show_tutorial = false
+scenery_seed = 20252110
+scenery_count = 185

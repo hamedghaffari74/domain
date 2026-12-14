@@ -1,0 +1,152 @@
+[gd_resource type="Resource" script_class="LevelLayout" load_steps=27 format=3]
+
+[ext_resource type="Script" path="res://scripts/levels/level_layout.gd" id="1"]
+[ext_resource type="Script" path="res://scripts/levels/tower_spawn.gd" id="2"]
+[ext_resource type="Script" path="res://scripts/levels/wall_segment.gd" id="3"]
+
+[sub_resource type="Resource" id="Wall_1"]
+script = ExtResource("3")
+start = Vector2(-22, -2)
+end = Vector2(-6, -2)
+
+[sub_resource type="Resource" id="Wall_2"]
+script = ExtResource("3")
+start = Vector2(6, -2)
+end = Vector2(22, -2)
+
+[sub_resource type="Resource" id="Wall_3"]
+script = ExtResource("3")
+start = Vector2(-4, 9)
+end = Vector2(4, 9)
+
+[sub_resource type="Resource" id="Tower_1"]
+script = ExtResource("2")
+id = 1
+owner_type = 1
+position = Vector2(0, 14)
+soldiers = 14
+[sub_resource type="Resource" id="Tower_2"]
+script = ExtResource("2")
+id = 2
+owner_type = 1
+position = Vector2(-14, 13)
+soldiers = 10
+[sub_resource type="Resource" id="Tower_3"]
+script = ExtResource("2")
+id = 3
+owner_type = 1
+position = Vector2(14, 13)
+soldiers = 10
+[sub_resource type="Resource" id="Tower_4"]
+script = ExtResource("2")
+id = 4
+owner_type = 2
+position = Vector2(0, -14)
+soldiers = 16
+[sub_resource type="Resource" id="Tower_5"]
+script = ExtResource("2")
+id = 5
+owner_type = 2
+position = Vector2(-14, -13)
+soldiers = 12
+[sub_resource type="Resource" id="Tower_6"]
+script = ExtResource("2")
+id = 6
+owner_type = 2
+position = Vector2(14, -13)
+soldiers = 12
+[sub_resource type="Resource" id="Tower_7"]
+script = ExtResource("2")
+id = 7
+owner_type = 0
+position = Vector2(0, 2)
+soldiers = 12
+[sub_resource type="Resource" id="Tower_8"]
+script = ExtResource("2")
+id = 8
+owner_type = 0
+position = Vector2(-14, 4)
+soldiers = 8
+[sub_resource type="Resource" id="Tower_9"]
+script = ExtResource("2")
+id = 9
+owner_type = 0
+position = Vector2(14, 4)
+soldiers = 8
+[sub_resource type="Resource" id="Tower_10"]
+script = ExtResource("2")
+id = 10
+owner_type = 0
+position = Vector2(-24, 6)
+soldiers = 7
+[sub_resource type="Resource" id="Tower_11"]
+script = ExtResource("2")
+id = 11
+owner_type = 0
+position = Vector2(24, 6)
+soldiers = 7
+[sub_resource type="Resource" id="Tower_12"]
+script = ExtResource("2")
+id = 12
+owner_type = 0
+position = Vector2(-24, -8)
+soldiers = 8
+[sub_resource type="Resource" id="Tower_13"]
+script = ExtResource("2")
+id = 13
+owner_type = 0
+position = Vector2(24, -8)
+soldiers = 8
+[sub_resource type="Resource" id="Tower_14"]
+script = ExtResource("2")
+id = 14
+owner_type = 0
+position = Vector2(-8, -8)
+soldiers = 9
+[sub_resource type="Resource" id="Tower_15"]
+script = ExtResource("2")
+id = 15
+owner_type = 0
+position = Vector2(8, -8)
+soldiers = 9
+[sub_resource type="Resource" id="Tower_16"]
+script = ExtResource("2")
+id = 16
+owner_type = 0
+position = Vector2(0, -8)
+soldiers = 8
+[sub_resource type="Resource" id="Tower_17"]
+script = ExtResource("2")
+id = 17
+owner_type = 0
+position = Vector2(-20, 13)
+soldiers = 6
+[sub_resource type="Resource" id="Tower_18"]
+script = ExtResource("2")
+id = 18
+owner_type = 0
+position = Vector2(20, 13)
+soldiers = 6
+[sub_resource type="Resource" id="Tower_19"]
+script = ExtResource("2")
+id = 19
+owner_type = 0
+position = Vector2(-6, 13)
+soldiers = 6
+[sub_resource type="Resource" id="Tower_20"]
+script = ExtResource("2")
+id = 20
+owner_type = 0
+position = Vector2(6, 13)
+soldiers = 6
+
+[resource]
+script = ExtResource("1")
+map_size = Vector2(58, 36)
+towers = [SubResource("Tower_1"), SubResource("Tower_2"), SubResource("Tower_3"), SubResource("Tower_4"), SubResource("Tower_5"), SubResource("Tower_6"), SubResource("Tower_7"), SubResource("Tower_8"), SubResource("Tower_9"), SubResource("Tower_10"), SubResource("Tower_11"), SubResource("Tower_12"), SubResource("Tower_13"), SubResource("Tower_14"), SubResource("Tower_15"), SubResource("Tower_16"), SubResource("Tower_17"), SubResource("Tower_18"), SubResource("Tower_19"), SubResource("Tower_20")]
+walls = [SubResource("Wall_1"), SubResource("Wall_2"), SubResource("Wall_3")]
+display_name = "Broken Rampart"
+description = "The old rampart is shattered into three segments. Use the gaps wisely before the enemy floods through."
+show_tutorial = false
+scenery_seed = 20252106
+scenery_count = 130
