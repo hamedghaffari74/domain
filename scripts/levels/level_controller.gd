@@ -138,6 +138,7 @@ func _apply_layout() -> void:
 	_territory.map_half_depth = map_size.y * 0.5
 	_scenery.configure(map_size * 0.5 - Vector2(0.5, 0.5), int(_layout.scenery_seed), int(_layout.scenery_count))
 	_tower_manager.load_layout(_layout)
+	_board.build_walls(_tower_manager.get_walls())
 
 func _spawn_tower_views() -> void:
 	for data in _tower_manager.get_towers():
@@ -199,6 +200,11 @@ func _end_drag(screen_position: Vector2) -> void:
 	_drag_source = -1
 	_drag_target = -1
 	if target_id == -1 or target_id == source_id:
+		return
+	var source = _tower_manager.get_tower(source_id)
+	var target = _tower_manager.get_tower(target_id)
+	if source != null and target != null and _tower_manager.is_route_blocked(source.world_position, target.world_position):
+		AudioManager.play_ui(&"error")
 		return
 	if _tower_manager.request_dispatch(source_id, target_id):
 		AudioManager.play_sfx(&"dispatch")

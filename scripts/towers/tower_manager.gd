@@ -32,6 +32,7 @@ const ARRIVAL_CAPTURED := 3
 @export var config: Resource
 
 var _towers: Array = []
+var _walls: Array = []
 var _production_timer: Timer
 
 func _ready() -> void:
@@ -126,7 +127,8 @@ func _on_production_tick() -> void:
 ## Starts a dispatch from source to target. By design only HALF of the
 ## soldiers currently in the source tower are sent (rounded down), so a
 ## tower always keeps a garrison. Returns false when the order is invalid
-## (including a source with fewer than 2 soldiers).
+## (including a source with fewer than 2 soldiers, or a wall blocking the
+## straight route).
 func request_dispatch(source_id: int, target_id: int) -> bool:
 	var source = get_tower(source_id)
 	var target = get_tower(target_id)
@@ -136,11 +138,55 @@ func request_dispatch(source_id: int, target_id: int) -> bool:
 		return false
 	if source_id == target_id:
 		return false
+	if is_route_blocked(source.world_position, target.world_position):
+		return false
 	var send_count := get_dispatch_count(source.soldier_count)
 	if send_count < 1:
 		return false
 	dispatch_requested.emit(source_id, target_id, source.owner_type, send_count)
 	return true
+
+## True when any wall segment intersects the straight route between two
+## towers (XZ plane). Towers sitting on a wall endpoint are still usable;
+## the small endpoint epsilon avoids false positives from touching corners.
+func is_route_blocked(from: Vector3, to: Vector3) -> bool:
+	var a := Vector2(from.x, from.z)
+	var b := Vector2(to.x, to.z)
+	for wall in _walls:
+		if wall == null:
+			continue
+		var ws: Vector2 = wall.start
+		var we: Vector2 = wall.end
+		if _segments_intersect(a, b, ws, we):
+			return true
+	return false
+
+func get_walls() -> Array:
+	return _walls
+
+static func _segments_intersect(a: Vector2, b: Vector2, c: Vector2, d: Vector2) -> bool:
+	var d1 := _cross2(b - a, c - a)
+	var d2 := _cross2(b - a, d - a)
+	var d3 := _cross2(d - c, a - c)
+	var d4 := _cross2(d - c, b - c)
+	if ((d1 > 0.0 and d2 < 0.0) or (d1 < 0.0 and d2 > 0.0)) and ((d3 > 0.0 and d4 < 0.0) or (d3 < 0.0 and d4 > 0.0)):
+		return true
+	var eps := 0.001
+	if absf(d1) <= eps and _on_segment(a, c, b):
+		return true
+	if absf(d2) <= eps and _on_segment(a, d, b):
+		return true
+	if absf(d3) <= eps and _on_segment(c, a, d):
+		return true
+	if absf(d4) <= eps and _on_segment(c, b, d):
+		return true
+	return false
+
+static func _cross2(a: Vector2, b: Vector2) -> float:
+	return a.x * b.y - a.y * b.x
+
+static func _on_segment(a: Vector2, p: Vector2, b: Vector2) -> bool:
+	return p.x >= minf(a.x, b.x) - 0.001 and p.x <= maxf(a.x, b.x) + 0.001 and p.y >= minf(a.y, b.y) - 0.001 and p.y <= maxf(a.y, b.y) + 0.001
 
 ## How many soldiers a tower of this size sends on a dispatch: half,
 ## rounded down. Used by both the player input and the AI's force checks.
@@ -198,6 +244,11 @@ func load_layout(layout: Resource) -> void:
 	if layout != null and layout.config != null:
 		config = layout.config
 	_towers = _build_towers_from_layout(layout)
+	_walls = []
+	if layout != null:
+		for wall in layout.walls:
+			if wall != null:
+				_walls.append(wall)
 
 func _build_towers_from_layout(layout: Resource) -> Array:
 	var list: Array = []

@@ -15,6 +15,9 @@ extends Resource
 @export var map_size: Vector2 = Vector2(44, 28)
 ## TowerSpawn resources. Ids must be unique within the level.
 @export var towers: Array = []
+## Blocking wall segments (WallSegment). Soldiers cannot be dispatched across
+## these walls; routes must go around them via other towers.
+@export var walls: Array = []
 ## Optional GameConfig balance override for this level. Empty = the shared
 ## resources/configs/game_config.tres.
 @export var config: Resource
