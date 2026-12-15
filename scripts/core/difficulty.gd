@@ -20,7 +20,7 @@ const PRESETS := {
 		"enemy_start_soldiers": 8,
 		"enemy_production_multiplier": 1.0,
 		"ai_interval": 6.0,
-		"ai_min_force": 12,
+		"ai_min_force": 10,
 		"ai_ratio": 1.8,
 	},
 	Level.NORMAL: {

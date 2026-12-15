@@ -75,7 +75,11 @@ func _on_decision() -> void:
 		# Only half of a tower's soldiers are sent per dispatch, so the AI
 		# must count that available force — not the full garrison.
 		var available: int = _tower_manager.get_dispatch_count(tower.soldier_count)
-		if available < minimum_force:
+		# A tower can never send more than half of its max capacity. Clamp the
+		# threshold so an over-large preset value cannot deadlock the AI.
+		var max_sendable: int = _tower_manager.get_dispatch_count(tower.max_capacity)
+		var required_force: int = mini(minimum_force, max_sendable)
+		if available < required_force:
 			continue
 		if available <= target.soldier_count * force_ratio:
 			continue
