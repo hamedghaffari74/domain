@@ -61,7 +61,7 @@ func _on_decision() -> void:
 		return
 
 	var target = _current_target(candidates)
-	if target != null and _max_force(mine) <= target.soldier_count * _ratio_for(target) + 1:
+	if target != null and _max_force(mine) <= target.soldier_count * force_ratio + 1:
 		# Current target has become too strong for everything we have;
 		# look for a weaker option instead of stalling forever.
 		target = null
@@ -71,29 +71,16 @@ func _on_decision() -> void:
 	if target == null:
 		return
 
-	var min_force: int = _min_force_for(target)
-	var ratio: float = _ratio_for(target)
 	for tower in mine:
 		# Only half of a tower's soldiers are sent per dispatch, so the AI
-		# must count that available force -- not the full garrison.
+		# must count that available force — not the full garrison.
 		var available: int = _tower_manager.get_dispatch_count(tower.soldier_count)
-		if available < min_force:
+		if available < minimum_force:
 			continue
-		if available <= target.soldier_count * ratio:
+		if available <= target.soldier_count * force_ratio:
 			continue
 		_tower_manager.request_dispatch(tower.id, target.id)
 
-## Neutral/empty towers are cheap opportunities: expand faster without making
-## attacks on defended enemy/player towers reckless.
-func _min_force_for(target) -> int:
-	if target != null and target.owner_type == TowerData.Owner.NEUTRAL:
-		return mini(minimum_force, 3)
-	return minimum_force
-
-func _ratio_for(target) -> float:
-	if target != null and target.owner_type == TowerData.Owner.NEUTRAL:
-		return minf(force_ratio, 1.0)
-	return force_ratio
 func _current_target(candidates: Array):
 	if _target_id == -1:
 		return null
