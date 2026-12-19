@@ -11,6 +11,10 @@ extends Control
 ## all state changes go through SettlementManager, which saves through the
 ## shared campaign file.
 
+## Emitted instead of changing scenes when the village was opened embedded
+## over the campaign map (instant return, no map reload/rebake).
+signal closed
+
 const Config := preload("res://scripts/settlement/settlement_config.gd")
 const SettlementView := preload("res://scripts/settlement/settlement_view.gd")
 const PlotPanel := preload("res://scripts/settlement/plot_panel.gd")
@@ -39,9 +43,27 @@ var _toast: Label
 var _toast_tween: Tween
 var _fade: ColorRect
 var _leaving := false
+## True when owned by campaign_select as an embedded overlay (see
+## set_embedded()); false when launched as a standalone scene.
+var embedded := false
+
+func set_embedded(enabled: bool) -> void:
+	embedded = enabled
+
+## Re-enters a cached embedded village without rebuilding its widgets/artwork.
+func resume_embedded() -> void:
+	_leaving = false
+	visible = true
+	_update_hud()
+	_view.refresh()
+	if _panel != null and _panel.is_open():
+		_panel.close_panel()
+	_play_enter_transition()
+	_maybe_show_offline_reward.call_deferred()
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_STOP
 	_build()
 	_view.setup(SettlementManager.get_active_village_id())
 	_connect_signals()
@@ -288,7 +310,10 @@ func _leave() -> void:
 	tween.chain().tween_callback(_change_to_campaign)
 
 func _change_to_campaign() -> void:
-	get_tree().change_scene_to_file(CAMPAIGN_SCENE)
+	if embedded:
+		closed.emit()
+	else:
+		get_tree().change_scene_to_file(CAMPAIGN_SCENE)
 
 func _maybe_show_offline_reward() -> void:
 	if not SettlementManager.has_pending_reward():

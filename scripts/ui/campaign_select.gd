@@ -11,9 +11,11 @@ const CloudLayer := preload("res://scripts/ui/cloud_layer.gd")
 const LevelPanel := preload("res://scripts/ui/level_panel.gd")
 const GameIcon := preload("res://scripts/ui/game_icon.gd")
 const UiArt := preload("res://scripts/ui/ui_art.gd")
+const NavIcon := preload("res://scripts/ui/nav_icon.gd")
 const ShopIcon := preload("res://scripts/ui/shop_icon.gd")
 const ShopPanel := preload("res://scripts/ui/shop_panel.gd")
 const OfflineRewardPopup := preload("res://scripts/settlement/offline_reward_popup.gd")
+const SettlementScene := preload("res://scenes/settlement/settlement.tscn")
 
 const SETTLEMENT_SCENE := "res://scenes/settlement/settlement.tscn"
 const BAR_HEIGHT := 76.0
@@ -47,6 +49,12 @@ var _toast_tween: Tween
 var _dev_button: Button
 var _shop: ShopPanel
 var _transition: ColorRect
+## All campaign-map widgets live under this container so they can be hidden
+## while the village is open (no background redraw, instant return, no rebake).
+var _campaign_content: Control
+## Village screen shown embedded over the campaign map; cached after first
+## visit so round trips are instant instead of reloading both scenes.
+var _settlement: Control = null
 var _opening_settlement := false
 var _map_crown := false
 var _reveal_started := false
@@ -94,23 +102,28 @@ func _ready() -> void:
 # --- UI construction -------------------------------------------------------
 
 func _build() -> void:
+	_campaign_content = Control.new()
+	_campaign_content.name = "CampaignContent"
+	_campaign_content.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_campaign_content.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_campaign_content)
 	_bg = ColorRect.new()
 	_bg.color = Color(0.46, 0.72, 0.32)
 	_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_bg)
+	_campaign_content.add_child(_bg)
 	_view = Control.new()
 	_view.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_view.clip_contents = true
 	_view.mouse_filter = Control.MOUSE_FILTER_STOP
 	_view.gui_input.connect(_on_view_input)
 	_view.mouse_exited.connect(func() -> void: _map.hover_id = -1)
-	add_child(_view)
+	_campaign_content.add_child(_view)
 	_map = CampaignMap.new()
 	_view.add_child(_map)
 	_clouds = CloudLayer.new()
 	_clouds.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(_clouds)
+	_campaign_content.add_child(_clouds)
 	_build_top_bar()
 	_toast = Label.new()
 	_toast.anchor_left = 0.0
@@ -126,17 +139,17 @@ func _build() -> void:
 	_toast.add_theme_color_override("font_outline_color", Color(0.25, 0.15, 0.08, 0.9))
 	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_toast.modulate.a = 0.0
-	add_child(_toast)
+	_campaign_content.add_child(_toast)
 	_panel = LevelPanel.new()
-	add_child(_panel)
+	_campaign_content.add_child(_panel)
 	_shop = ShopPanel.new()
-	add_child(_shop)
+	_campaign_content.add_child(_shop)
 	_transition = ColorRect.new()
 	_transition.color = Color(0.03, 0.06, 0.03)
 	_transition.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_transition.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_transition.modulate.a = 0.0
-	add_child(_transition)
+	_campaign_content.add_child(_transition)
 
 func _build_top_bar() -> void:
 	var bar := PanelContainer.new()
@@ -148,7 +161,7 @@ func _build_top_bar() -> void:
 	bar.add_theme_stylebox_override("panel", box)
 	bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	bar.custom_minimum_size = Vector2(0, BAR_HEIGHT)
-	add_child(bar)
+	_campaign_content.add_child(bar)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
 	bar.add_child(row)
@@ -169,32 +182,35 @@ func _build_top_bar() -> void:
 		_dev_button.pressed.connect(_on_dev_unlock_pressed)
 		row.add_child(_dev_button)
 		_update_dev_button()
-	# Map switcher tabs.
+	# Map switcher tabs + village button, shown as icon buttons.
 	_campaign_tab = Button.new()
-	_campaign_tab.text = "Campaign"
 	_campaign_tab.focus_mode = Control.FOCUS_NONE
+	_campaign_tab.custom_minimum_size = Vector2(58, 46)
 	_campaign_tab.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_campaign_tab.tooltip_text = "Switch to the Campaign map"
 	_campaign_tab.set_meta(&"ui_sound", &"select")
 	_campaign_tab.pressed.connect(_on_tab_pressed.bind(false))
+	_attach_nav_icon(_campaign_tab, NavIcon.Kind.CAMPAIGN)
 	row.add_child(_campaign_tab)
 	_crown_tab = Button.new()
-	_crown_tab.text = "Crown"
 	_crown_tab.focus_mode = Control.FOCUS_NONE
+	_crown_tab.custom_minimum_size = Vector2(58, 46)
 	_crown_tab.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_crown_tab.tooltip_text = "Switch to the Crown Hunt map"
 	_crown_tab.set_meta(&"ui_sound", &"select")
 	_crown_tab.pressed.connect(_on_tab_pressed.bind(true))
+	_attach_nav_icon(_crown_tab, NavIcon.Kind.CROWN)
 	row.add_child(_crown_tab)
 	_village_button = Button.new()
-	_village_button.text = "Village"
 	_village_button.focus_mode = Control.FOCUS_NONE
+	_village_button.custom_minimum_size = Vector2(58, 46)
 	_village_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_village_button.tooltip_text = "Visit Riverbend village and build with your coins"
 	UiArt.style_button(_village_button, Color(0.36, 0.66, 0.32), 16)
 	# _open_settlement() plays its own confirm sound.
 	_village_button.set_meta(&"ui_sound", &"")
 	_village_button.pressed.connect(_open_settlement)
+	_attach_nav_icon(_village_button, NavIcon.Kind.VILLAGE)
 	row.add_child(_village_button)
 	_title_label = Label.new()
 	_title_label.text = "Campaign"
@@ -226,6 +242,16 @@ func _build_top_bar() -> void:
 	_gems = _counter(row, GameIcon.Kind.GEM, 0)
 	_crown_count_label = _counter(row, GameIcon.Kind.CROWN, 0, true)
 	_update_top_bar()
+
+func _attach_nav_icon(button: Button, kind: int) -> void:
+	var icon := NavIcon.new()
+	icon.setup(kind)
+	button.add_child(icon)
+	icon.set_anchors_preset(Control.PRESET_FULL_RECT)
+	icon.offset_left = 8
+	icon.offset_right = -8
+	icon.offset_top = 4
+	icon.offset_bottom = -5
 
 func _counter(parent: Control, kind: int, tier: int, crown_pill: bool = false) -> Label:
 	var pill := PanelContainer.new()
@@ -369,6 +395,8 @@ func _wheel(amount: float) -> void:
 ## always delivered as emulated mouse motion to a plain Control's gui_input).
 ## Handle map panning/clicking for touches that begin below the top bar.
 func _input(event: InputEvent) -> void:
+	if _settlement != null and _settlement.visible:
+		return
 	if event is InputEventScreenTouch:
 		if _panel.is_open() or _shop.is_open():
 			return
@@ -526,6 +554,8 @@ func _click(view_pos: Vector2) -> void:
 	_set_overlay_pause()
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _settlement != null and _settlement.visible:
+		return
 	if event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
 		if _shop.is_open():
@@ -659,18 +689,53 @@ func _on_cosmetics_changed() -> void:
 
 # --- Settlement ------------------------------------------------------------
 
-## Smooth fade-to-black before entering the village. The settlement screen
-## fades in with a small camera-like zoom, and this map fades in again on
-## return, so the two scenes feel like one continuous camera move.
+## Smooth fade-to-black before entering the village. The village is embedded
+## over this campaign screen (and cached after the first visit) instead of
+## reloading both scenes, so returning to the already-baked map is instant and
+## never stalls/rebakes.
 func _open_settlement() -> void:
 	if _opening_settlement or _map_crown:
 		return
 	_opening_settlement = true
 	AudioManager.play_ui(&"confirm")
+	if _shop.is_open():
+		_shop.close_panel()
+	if _panel.is_open():
+		_panel.close_panel()
 	var tween := create_tween()
-	tween.tween_property(_transition, "modulate:a", 1.0, 0.26).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
-	tween.tween_callback(func() -> void:
-		get_tree().change_scene_to_file(SETTLEMENT_SCENE))
+	tween.tween_property(_transition, "modulate:a", 1.0, 0.20).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+	tween.tween_callback(_show_settlement)
+
+func _show_settlement() -> void:
+	if not is_inside_tree():
+		return
+	set_process(false)
+	_map.set_paused(true)
+	_clouds.set_paused(true)
+	_campaign_content.visible = false
+	if _settlement == null:
+		_settlement = SettlementScene.instantiate() as Control
+		_settlement.call("set_embedded", true)
+		_settlement.connect("closed", Callable(self, "_on_settlement_closed"))
+		add_child(_settlement)
+	else:
+		_settlement.visible = true
+		_settlement.call("resume_embedded")
+
+func _on_settlement_closed() -> void:
+	_opening_settlement = false
+	if _settlement != null:
+		_settlement.visible = false
+	_campaign_content.visible = true
+	set_process(true)
+	if _transition_tween != null and _transition_tween.is_valid():
+		_transition_tween.kill()
+	_transition.modulate.a = 1.0
+	_set_overlay_pause()
+	if _laid_out:
+		_layout()
+	_transition_tween = create_tween()
+	_transition_tween.tween_property(_transition, "modulate:a", 0.0, 0.24).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 
 ## Fallback welcome-back popup when the game bypasses the main menu (direct
 ## scene launch or a test). The main menu normally offers it first.
@@ -683,7 +748,7 @@ func _maybe_show_offline_reward() -> void:
 		return
 	SettlementManager.mark_reward_prompted()
 	var popup := OfflineRewardPopup.new()
-	add_child(popup)
+	_campaign_content.add_child(popup)
 	popup.collected.connect(func(amount: int) -> void: _show_toast("Collected %d coins from the village" % amount))
 
 func _on_back_pressed() -> void:
