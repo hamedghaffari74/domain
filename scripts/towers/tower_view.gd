@@ -43,11 +43,20 @@ var _crown_root: Node3D = null
 var _flash_tween: Tween = null
 const CROWN_BASE_Y := 5.15
 
+## Classic-tower trim palette (baked as vertex colors into one shared mesh).
+const TRIM_STONE_LIGHT := Color(0.70, 0.67, 0.61)
+const TRIM_STONE_MID := Color(0.56, 0.53, 0.48)
+const TRIM_STONE_DARK := Color(0.40, 0.38, 0.35)
+const TRIM_WOOD_DOOR := Color(0.32, 0.21, 0.13)
+const TRIM_WOOD_DARK := Color(0.20, 0.13, 0.08)
+const TRIM_IRON := Color(0.20, 0.21, 0.24)
+const TRIM_GOLD := Color(0.96, 0.76, 0.30)
+const TRIM_WINDOW := Color(1.0, 0.86, 0.42)
+
 # Shared across every tower instance on the map (and every level): merged
-# static geometry is built exactly once, never per tower. Classic parts are
-# merged into two meshes (Crown+Battlements and Ledge+Pole+Door) to cut the
-# per-tower draw calls on weak phones.
-static var _shared_battlements: ArrayMesh = null
+# static geometry is built exactly once, never per tower. The classic tower
+# is split into two shared meshes (team-colored roof/emblem + vertex-colored
+# stone/wood/gold trim), keeping the per-tower draw calls low on phones.
 static var _shared_crown_battlements: ArrayMesh = null
 static var _shared_trim: ArrayMesh = null
 static var _shared_trim_material: StandardMaterial3D = null
@@ -64,10 +73,8 @@ func _ready() -> void:
 	_flag.material_override = _mat_flag
 	_ring.material_override = _mat_ring
 	_ring.visible = false
-	if _shared_battlements == null:
-		_shared_battlements = _build_battlement_mesh()
 	if _shared_crown_battlements == null:
-		_shared_crown_battlements = _build_merged_crown_mesh(_crown.mesh, _crown.position, _shared_battlements, _battlements.position)
+		_shared_crown_battlements = _build_classic_team_mesh()
 	if _shared_trim == null:
 		_shared_trim = _build_merged_trim_mesh()
 	_crown_battlements = MeshInstance3D.new()
@@ -96,54 +103,145 @@ func _ready() -> void:
 			_classic_parts.append(part)
 	set_process(false)
 
-## A ring of 10 stone merlons around the top of the tower, built once and
-## shared by every tower instance.
-static func _build_battlement_mesh() -> ArrayMesh:
+## Team-colored parts of the classic tower: a two-tier conical roof and the
+## inner heraldic panel on the front shield plaque. Tinted by _mat_crown.
+static func _build_classic_team_mesh() -> ArrayMesh:
 	var surface_tool := SurfaceTool.new()
 	surface_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var merlon := BoxMesh.new()
-	merlon.size = Vector3(0.26, 0.24, 0.2)
-	for i in 10:
-		var angle := TAU * float(i) / 10.0
-		var basis := Basis(Vector3.UP, -angle)
-		var position := Vector3(cos(angle) * 0.92, 0.0, sin(angle) * 0.92)
-		surface_tool.append_from(merlon, 0, Transform3D(basis, position))
+	var lower_roof := CylinderMesh.new()
+	lower_roof.top_radius = 0.32
+	lower_roof.bottom_radius = 1.0
+	lower_roof.height = 0.58
+	lower_roof.radial_segments = 14
+	lower_roof.rings = 1
+	surface_tool.append_from(lower_roof, 0, Transform3D(Basis.IDENTITY, Vector3(0.0, 2.79, 0.0)))
+	var upper_roof := CylinderMesh.new()
+	upper_roof.top_radius = 0.025
+	upper_roof.bottom_radius = 0.33
+	upper_roof.height = 0.46
+	upper_roof.radial_segments = 14
+	upper_roof.rings = 1
+	surface_tool.append_from(upper_roof, 0, Transform3D(Basis.IDENTITY, Vector3(0.0, 3.30, 0.0)))
+	var emblem := BoxMesh.new()
+	emblem.size = Vector3(0.27, 0.33, 0.05)
+	surface_tool.append_from(emblem, 0, Transform3D(Basis.IDENTITY, Vector3(0.0, 1.77, 0.928)))
 	return surface_tool.commit()
 
-static func _build_merged_crown_mesh(crown_mesh: Mesh, crown_pos: Vector3, battlement_mesh: Mesh, battlement_pos: Vector3) -> ArrayMesh:
-	var surface_tool := SurfaceTool.new()
-	surface_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-	surface_tool.append_from(crown_mesh, 0, Transform3D(Basis.IDENTITY, crown_pos))
-	surface_tool.append_from(battlement_mesh, 0, Transform3D(Basis.IDENTITY, battlement_pos))
-	return surface_tool.commit()
-
+## Stone, wood and metal details of the classic tower, merged into one
+## vertex-colored mesh so the whole facade costs a single draw call.
 static func _build_merged_trim_mesh() -> ArrayMesh:
-	# Positions match tower.tscn: Ledge (0,2.32,0), Door (0,0.33,0.94),
-	# FlagPole (0,3.35,0) + Pole (0,0.5,0).
 	var surface_tool := SurfaceTool.new()
 	surface_tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var ledge_mesh := CylinderMesh.new()
-	ledge_mesh.top_radius = 1.06
-	ledge_mesh.bottom_radius = 0.96
-	ledge_mesh.height = 0.16
-	ledge_mesh.radial_segments = 14
-	surface_tool.append_from(ledge_mesh, 0, Transform3D(Basis.IDENTITY, Vector3(0.0, 2.32, 0.0)))
-	var door_mesh := BoxMesh.new()
-	door_mesh.size = Vector3(0.34, 0.62, 0.12)
-	surface_tool.append_from(door_mesh, 0, Transform3D(Basis.IDENTITY, Vector3(0.0, 0.33, 0.94)))
-	var pole_mesh := CylinderMesh.new()
-	pole_mesh.top_radius = 0.035
-	pole_mesh.bottom_radius = 0.045
-	pole_mesh.height = 1.0
-	pole_mesh.radial_segments = 6
-	surface_tool.append_from(pole_mesh, 0, Transform3D(Basis.IDENTITY, Vector3(0.0, 3.85, 0.0)))
+	var identity := Basis.IDENTITY
+
+	# Stepped cap on the plinth, foundation collar and molding lip.
+	_append_colored_cyl(surface_tool, 1.21, 1.255, 0.08, 14, Transform3D(identity, Vector3(0, 0.32, 0)), TRIM_STONE_LIGHT)
+	_append_colored_cyl(surface_tool, 1.02, 1.065, 0.20, 14, Transform3D(identity, Vector3(0, 0.44, 0)), TRIM_STONE_MID)
+	_append_colored_cyl(surface_tool, 1.00, 1.03, 0.055, 14, Transform3D(identity, Vector3(0, 0.555, 0)), TRIM_STONE_LIGHT)
+
+	# Engaged stone columns following the tower wall's taper.
+	var column_tilt: float = -atan2(0.16, 2.05)
+	for angle: float in [-1.02, 1.02, -2.12, 2.12]:
+		var radial := Vector3(sin(angle), 0.0, cos(angle))
+		var column_basis := Basis(Vector3.UP, angle) * Basis(Vector3.RIGHT, column_tilt)
+		var column_pos: Vector3 = radial * 0.95 + Vector3(0.0, 1.39, 0.0)
+		_append_colored_cyl(surface_tool, 0.06, 0.08, 1.68, 10, Transform3D(column_basis, column_pos), TRIM_STONE_LIGHT)
+
+	# Corbel ledge, parapet ring, battlement merlons.
+	_append_colored_cyl(surface_tool, 1.10, 0.86, 0.22, 14, Transform3D(identity, Vector3(0, 2.27, 0)), TRIM_STONE_MID)
+	_append_colored_cyl(surface_tool, 1.07, 1.09, 0.18, 14, Transform3D(identity, Vector3(0, 2.47, 0)), TRIM_STONE_LIGHT)
+	for i in 8:
+		var a: float = TAU * float(i) / 8.0
+		var merlon_xf := Transform3D(Basis(Vector3.UP, a), Vector3(sin(a) * 1.0, 2.69, cos(a) * 1.0))
+		_append_colored_box(surface_tool, Vector3(0.30, 0.26, 0.22), merlon_xf, TRIM_STONE_LIGHT)
+
+	# Gold finial orb at the roof peak; flag pole.
+	_append_colored_sphere(surface_tool, 0.10, 0.20, 8, 4, Transform3D(identity, Vector3(0, 3.53, 0)), TRIM_GOLD)
+	_append_colored_cyl(surface_tool, 0.035, 0.045, 1.0, 8, Transform3D(identity, Vector3(0, 3.85, 0)), TRIM_IRON)
+
+	# Arched doorway: threshold step, stone surround and keystone, wooden
+	# door with plank seams, iron bands and a gold handle.
+	_append_colored_box(surface_tool, Vector3(0.56, 0.08, 0.24), Transform3D(identity, Vector3(0, 0.545, 1.02)), TRIM_STONE_LIGHT)
+	_append_colored_box(surface_tool, Vector3(0.36, 0.58, 0.08), Transform3D(identity, Vector3(0, 0.875, 0.995)), TRIM_WOOD_DOOR)
+	for sx: float in [-0.095, 0.095]:
+		_append_colored_box(surface_tool, Vector3(0.022, 0.54, 0.02), Transform3D(identity, Vector3(sx, 0.875, 1.04)), TRIM_WOOD_DARK)
+	for band_y: float in [0.72, 1.02]:
+		_append_colored_box(surface_tool, Vector3(0.37, 0.045, 0.025), Transform3D(identity, Vector3(0, band_y, 1.043)), TRIM_IRON)
+	_append_colored_box(surface_tool, Vector3(0.045, 0.09, 0.025), Transform3D(identity, Vector3(0.10, 0.87, 1.05)), TRIM_GOLD)
+	for sx: float in [-0.25, 0.25]:
+		_append_colored_box(surface_tool, Vector3(0.10, 0.68, 0.14), Transform3D(identity, Vector3(sx, 0.88, 1.00)), TRIM_STONE_LIGHT)
+	_append_colored_box(surface_tool, Vector3(0.62, 0.12, 0.15), Transform3D(identity, Vector3(0, 1.25, 1.00)), TRIM_STONE_LIGHT)
+	_append_colored_box(surface_tool, Vector3(0.14, 0.17, 0.09), Transform3D(identity, Vector3(0, 1.255, 1.07)), TRIM_STONE_MID)
+
+	# Glowing mullioned windows on the front-left / front-right facets.
+	var body_r := 0.902
+	for side: float in [-1.0, 1.0]:
+		var a: float = side * 0.62
+		var normal := Vector3(sin(a), 0.0, cos(a))
+		var yaw_basis := Basis(Vector3.UP, a)
+		_append_colored_box(surface_tool, Vector3(0.25, 0.37, 0.07), Transform3D(yaw_basis, normal * (body_r + 0.02) + Vector3(0, 1.76, 0)), TRIM_STONE_LIGHT)
+		_append_colored_box(surface_tool, Vector3(0.15, 0.23, 0.04), Transform3D(yaw_basis, normal * (body_r + 0.06) + Vector3(0, 1.76, 0)), TRIM_WINDOW)
+		_append_colored_box(surface_tool, Vector3(0.028, 0.23, 0.025), Transform3D(yaw_basis, normal * (body_r + 0.082) + Vector3(0, 1.76, 0)), TRIM_IRON)
+		_append_colored_box(surface_tool, Vector3(0.15, 0.028, 0.025), Transform3D(yaw_basis, normal * (body_r + 0.082) + Vector3(0, 1.76, 0)), TRIM_IRON)
+		_append_colored_box(surface_tool, Vector3(0.30, 0.06, 0.12), Transform3D(yaw_basis, normal * (body_r + 0.03) + Vector3(0, 1.55, 0)), TRIM_STONE_MID)
+		_append_colored_box(surface_tool, Vector3(0.29, 0.075, 0.09), Transform3D(yaw_basis, normal * (body_r + 0.025) + Vector3(0, 1.97, 0)), TRIM_STONE_MID)
+
+	# Heraldic shield plaque above the door (gold diamond over the team panel).
+	_append_colored_box(surface_tool, Vector3(0.42, 0.46, 0.06), Transform3D(identity, Vector3(0, 1.77, 0.905)), TRIM_STONE_LIGHT)
+	_append_colored_box(surface_tool, Vector3(0.105, 0.105, 0.03), Transform3D(Basis(Vector3.BACK, PI * 0.25), Vector3(0, 1.78, 0.965)), TRIM_GOLD)
+
 	return surface_tool.commit()
+
+static func _append_colored_part(surface_tool: SurfaceTool, mesh: Mesh, xf: Transform3D, color: Color) -> void:
+	var arrays: Array = mesh.get_mesh_arrays()
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+	var basis := xf.basis
+	if indices.size() > 0:
+		for i in indices.size():
+			var vi := indices[i]
+			var normal: Vector3 = (basis * normals[vi]).normalized() if normals.size() > vi else Vector3.UP
+			surface_tool.set_color(color)
+			surface_tool.set_normal(normal)
+			surface_tool.add_vertex(xf * verts[vi])
+	else:
+		for vi in verts.size():
+			var normal: Vector3 = (basis * normals[vi]).normalized() if normals.size() > vi else Vector3.UP
+			surface_tool.set_color(color)
+			surface_tool.set_normal(normal)
+			surface_tool.add_vertex(xf * verts[vi])
+
+static func _append_colored_box(surface_tool: SurfaceTool, size: Vector3, xf: Transform3D, color: Color) -> void:
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	_append_colored_part(surface_tool, mesh, xf, color)
+
+static func _append_colored_cyl(surface_tool: SurfaceTool, top_r: float, bottom_r: float, height: float, segments: int, xf: Transform3D, color: Color) -> void:
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = top_r
+	mesh.bottom_radius = bottom_r
+	mesh.height = height
+	mesh.radial_segments = segments
+	mesh.rings = 1
+	_append_colored_part(surface_tool, mesh, xf, color)
+
+static func _append_colored_sphere(surface_tool: SurfaceTool, radius: float, height: float, segments: int, rings: int, xf: Transform3D, color: Color) -> void:
+	var mesh := SphereMesh.new()
+	mesh.radius = radius
+	mesh.height = height
+	mesh.radial_segments = segments
+	mesh.rings = rings
+	_append_colored_part(surface_tool, mesh, xf, color)
 
 static func _get_trim_material() -> StandardMaterial3D:
 	if _shared_trim_material == null:
 		_shared_trim_material = StandardMaterial3D.new()
-		_shared_trim_material.albedo_color = Color(0.34, 0.3, 0.26)
-		_shared_trim_material.roughness = 0.9
+		_shared_trim_material.albedo_color = Color.WHITE
+		_shared_trim_material.vertex_color_use_as_albedo = true
+		# Trim palette constants are authored in sRGB.
+		_shared_trim_material.vertex_color_is_srgb = true
+		_shared_trim_material.roughness = 0.84
 	return _shared_trim_material
 
 func _make_material(color: Color) -> StandardMaterial3D:
@@ -177,8 +275,8 @@ func update_ownership(owner_type: int, animated := true) -> void:
 	_mat_body.uv1_scale = Vector3(3, 2, 1) if texture != null else Vector3.ONE
 	var body_color: Color = Color.WHITE if texture != null else color
 	var flag_color: Color = Color.WHITE if texture != null else accent
-	# Crown + battlements share one merged mesh/material.
-	var crown_color: Color = accent.darkened(0.3)
+	# Roof + heraldic emblem share one merged mesh/material.
+	var crown_color: Color = accent.darkened(0.18)
 	# Shop tower model (player only); enemies / neutrals keep the classic one.
 	var model_id: String = TeamColors.player_tower if owner_type == TowerData.Owner.PLAYER else "classic"
 	var model_changed: bool = _set_model(model_id)

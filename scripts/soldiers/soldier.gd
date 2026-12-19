@@ -10,6 +10,10 @@ var owner_type: int = 0
 var target_tower_id: int = -1
 var target_position := Vector3.ZERO
 var speed := 6.5
+## Direction the soldier model faces (radians around Y); model faces +Z.
+var facing := 0.0
+## Advances while marching so the batched visual can bob/sway naturally.
+var walk_phase := 0.0
 var _active := false
 
 @onready var _mesh: MeshInstance3D = $Mesh
@@ -22,13 +26,18 @@ func _ready() -> void:
 		_mesh.visible = false
 	set_process(false)
 
-func configure(p_owner_type: int, from_position: Vector3, to_position: Vector3, p_target_tower_id: int, p_speed: float, material: Material) -> void:
+func configure(p_owner_type: int, from_position: Vector3, to_position: Vector3, p_target_tower_id: int, p_speed: float, material: Material = null, p_phase: float = 0.0) -> void:
 	owner_type = p_owner_type
 	target_tower_id = p_target_tower_id
 	target_position = to_position
 	speed = p_speed
 	position = from_position
-	_mesh.material_override = material
+	var direction := to_position - from_position
+	if direction.length_squared() > 0.000001:
+		facing = atan2(direction.x, direction.z)
+	walk_phase = p_phase
+	if _mesh != null and material != null:
+		_mesh.material_override = material
 	_active = true
 	visible = true
 	set_process(true)
@@ -50,4 +59,7 @@ func _process(delta: float) -> void:
 		set_process(false)
 		arrived.emit(self)
 		return
-	position += (to_target / distance) * step
+	var direction := to_target / distance
+	facing = atan2(direction.x, direction.z)
+	walk_phase = fmod(walk_phase + delta * 11.0, TAU)
+	position += direction * step

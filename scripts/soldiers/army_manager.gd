@@ -7,8 +7,11 @@ extends Node
 ##
 ## Rendering: all moving soldiers are batched into one MultiMeshInstance3D
 ## per owner (player / enemy / enemy2), so a battle with dozens of units
-## costs at most three draw calls instead of one per soldier. The pooled
-## Soldier nodes still own movement/arrival; their individual mesh stays
+## costs at most three draw calls instead of one per soldier. Each owner's
+## batch uses a merged, vertex-colored humanoid knight mesh (helmet + crest,
+## tunic, round shield, spear) shared by every soldier of that team, so the
+## visuals stay rich while keeping the same one-draw-call-per-owner budget.
+## The pooled Soldier nodes still own movement/arrival; their scene mesh is
 ## hidden.
 
 const SoldierScene := preload("res://scenes/soldiers/soldier.tscn")
@@ -18,7 +21,6 @@ const TeamColors := preload("res://scripts/core/team_colors.gd")
 ## Emitted after an arriving soldier's combat result has been resolved.
 signal arrival_resolved(tower_id: int, owner_type: int, result: int)
 
-const SOLDIER_MESH_Y := 0.28
 const INITIAL_BATCH_CAPACITY := 16
 const RENDER_OWNERS: Array[int] = [
 	TowerData.Owner.PLAYER,
@@ -34,7 +36,6 @@ var _tower_manager: Node
 var _queues: Array = []
 var _pool: Array = []
 var _active: Array = []
-var _materials: Dictionary = {}
 var _rng := RandomNumberGenerator.new()
 ## Online guest: spawn moving soldiers as visuals only from host dispatch
 ## events; never take soldiers or resolve combat locally.
@@ -45,46 +46,141 @@ var _batch_root: Node3D
 var _batches: Dictionary = {} # owner -> MultiMeshInstance3D
 var _batch_capacities: Dictionary = {} # owner -> int
 var _batch_counts: Dictionary = {} # owner -> int (reused each frame)
+var _soldier_material: StandardMaterial3D
 
 func _ready() -> void:
 	# Run after the Soldier nodes have moved this frame so the visual batches
 	# always mirror the latest positions (and newly spawned units appear now).
 	process_priority = 10
 	_rng.randomize()
-	_materials[TowerData.Owner.PLAYER] = _make_material(TeamColors.player_soldier)
-	_materials[TowerData.Owner.ENEMY] = _make_material(TeamColors.ENEMY_SOLDIER)
-	_materials[TowerData.Owner.ENEMY2] = _make_material(TeamColors.ENEMY2_SOLDIER)
+	_soldier_material = StandardMaterial3D.new()
+	_soldier_material.albedo_color = Color.WHITE
+	_soldier_material.vertex_color_use_as_albedo = true
+	# Palette colors below are authored in sRGB; convert them for the shader
+	# so team tunics/shields stay saturated instead of washing out to pastel.
+	_soldier_material.vertex_color_is_srgb = true
+	_soldier_material.roughness = 0.72
 	_build_render_batches()
 
-func _make_material(color: Color) -> StandardMaterial3D:
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = color
-	mat.roughness = 0.6
-	mat.emission_enabled = true
-	mat.emission = color * 0.35
-	return mat
+# --- Humanoid soldier mesh -------------------------------------------------
+
+## Builds one owner's merged soldier mesh. All parts are baked into a single
+## ArrayMesh with per-vertex colors (team colors + skin/steel/leather/wood
+## details), so a MultiMesh batch draws a whole squad in one call.
+func _build_soldier_mesh(owner_type: int) -> ArrayMesh:
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var team: Color = TeamColors.soldier_for_owner(owner_type)
+	var team_dark: Color = team.darkened(0.28)
+	var team_light: Color = team.lightened(0.22)
+	var skin := Color(0.9, 0.69, 0.52)
+	var steel := Color(0.73, 0.76, 0.82)
+	var steel_dark := Color(0.43, 0.46, 0.53)
+	var leather := Color(0.27, 0.18, 0.12)
+	var wood := Color(0.45, 0.3, 0.17)
+	var gold := Color(0.95, 0.77, 0.32)
+
+	# Legs + boots.
+	for sx: float in [-1.0, 1.0]:
+		_add_soldier_box(tool, Vector3(0.115, 0.22, 0.13), Vector3(sx * 0.085, 0.11, 0.0), leather)
+	# Tunic skirt, belt with gold buckle, chest.
+	_add_soldier_box(tool, Vector3(0.34, 0.18, 0.25), Vector3(0.0, 0.30, 0.0), team)
+	_add_soldier_box(tool, Vector3(0.36, 0.055, 0.27), Vector3(0.0, 0.405, 0.0), leather)
+	_add_soldier_box(tool, Vector3(0.075, 0.075, 0.03), Vector3(0.0, 0.405, 0.145), gold)
+	_add_soldier_box(tool, Vector3(0.32, 0.25, 0.23), Vector3(0.0, 0.535, 0.0), team)
+	# Arms (sleeves) and hands; left arm carries the shield, right the spear.
+	_add_soldier_box(tool, Vector3(0.10, 0.21, 0.12), Vector3(-0.215, 0.545, 0.01), team_dark)
+	_add_soldier_box(tool, Vector3(0.10, 0.21, 0.12), Vector3(0.215, 0.545, 0.04), team_dark)
+	_add_soldier_sphere(tool, 0.052, 0.104, Vector3(-0.235, 0.42, 0.04), skin, 8, 4)
+	_add_soldier_sphere(tool, 0.052, 0.104, Vector3(0.25, 0.45, 0.085), skin, 8, 4)
+	# Steel shoulder plates.
+	for sx: float in [-1.0, 1.0]:
+		_add_soldier_sphere(tool, 0.082, 0.088, Vector3(sx * 0.215, 0.65, 0.0), steel_dark, 8, 4)
+	# Head + kettle helmet with brim and team-colored crest/plume.
+	_add_soldier_sphere(tool, 0.14, 0.27, Vector3(0.0, 0.755, 0.0), skin, 8, 4)
+	_add_soldier_sphere(tool, 0.155, 0.185, Vector3(0.0, 0.835, -0.005), steel, 10, 4)
+	_add_soldier_cyl(tool, 0.185, 0.205, 0.042, Vector3(0.0, 0.755, 0.0), steel_dark, 10)
+	_add_soldier_box(tool, Vector3(0.065, 0.10, 0.27), Vector3(0.0, 0.92, -0.01), team_light)
+	_add_soldier_box(tool, Vector3(0.03, 0.105, 0.03), Vector3(0.0, 0.77, 0.16), steel_dark)
+
+	# Round heraldic shield on the left arm: steel rim, team face, gold cross,
+	# steel boss. Cylinders are rotated 90° around X so the face points +Z.
+	var shield_rot := Vector3(PI * 0.5, 0.0, 0.0)
+	_add_soldier_cyl(tool, 0.218, 0.218, 0.055, Vector3(-0.25, 0.50, 0.165), steel_dark, 12, shield_rot)
+	_add_soldier_cyl(tool, 0.188, 0.188, 0.045, Vector3(-0.25, 0.50, 0.182), team, 12, shield_rot)
+	_add_soldier_box(tool, Vector3(0.045, 0.22, 0.02), Vector3(-0.25, 0.50, 0.207), gold)
+	_add_soldier_box(tool, Vector3(0.22, 0.045, 0.02), Vector3(-0.25, 0.50, 0.207), gold)
+	_add_soldier_sphere(tool, 0.055, 0.07, Vector3(-0.25, 0.50, 0.212), steel, 8, 4)
+
+	# Spear held upright in the right hand: wooden shaft, gold collar,
+	# steel leaf-shaped head and a small team pennant.
+	_add_soldier_cyl(tool, 0.018, 0.022, 1.10, Vector3(0.265, 0.64, 0.085), wood, 6)
+	_add_soldier_cyl(tool, 0.035, 0.035, 0.05, Vector3(0.265, 1.18, 0.085), gold, 6)
+	_add_soldier_cyl(tool, 0.008, 0.07, 0.2, Vector3(0.265, 1.30, 0.085), steel, 6)
+	_add_soldier_box(tool, Vector3(0.14, 0.10, 0.025), Vector3(0.345, 1.20, 0.085), team_light)
+
+	return tool.commit()
+
+func _append_part(tool: SurfaceTool, mesh: Mesh, xf: Transform3D, color: Color) -> void:
+	var arrays: Array = mesh.get_mesh_arrays()
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX] if arrays[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+	var basis := xf.basis
+	if indices.size() > 0:
+		for i in indices.size():
+			var vi := indices[i]
+			var n: Vector3 = (basis * normals[vi]).normalized() if normals.size() > vi else Vector3.UP
+			tool.set_color(color)
+			tool.set_normal(n)
+			tool.add_vertex(xf * verts[vi])
+	else:
+		for vi in verts.size():
+			var n: Vector3 = (basis * normals[vi]).normalized() if normals.size() > vi else Vector3.UP
+			tool.set_color(color)
+			tool.set_normal(n)
+			tool.add_vertex(xf * verts[vi])
+
+func _add_soldier_box(tool: SurfaceTool, size: Vector3, pos: Vector3, color: Color, rot: Vector3 = Vector3.ZERO) -> void:
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	_append_part(tool, mesh, Transform3D(Basis.from_euler(rot), pos), color)
+
+func _add_soldier_cyl(tool: SurfaceTool, top_r: float, bottom_r: float, height: float, pos: Vector3, color: Color, segments: int = 8, rot: Vector3 = Vector3.ZERO) -> void:
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = top_r
+	mesh.bottom_radius = bottom_r
+	mesh.height = height
+	mesh.radial_segments = segments
+	mesh.rings = 1
+	_append_part(tool, mesh, Transform3D(Basis.from_euler(rot), pos), color)
+
+func _add_soldier_sphere(tool: SurfaceTool, radius: float, height: float, pos: Vector3, color: Color, segments: int = 8, rings: int = 4) -> void:
+	var mesh := SphereMesh.new()
+	mesh.radius = radius
+	mesh.height = height
+	mesh.radial_segments = segments
+	mesh.rings = rings
+	_append_part(tool, mesh, Transform3D(Basis.IDENTITY, pos), color)
+
+# --- Batched rendering -----------------------------------------------------
 
 func _build_render_batches() -> void:
 	_batch_root = Node3D.new()
 	_batch_root.name = "SoldierBatches"
 	add_child(_batch_root)
-	var capsule := CapsuleMesh.new()
-	capsule.radius = 0.21
-	capsule.height = 0.56
-	capsule.radial_segments = 8
-	capsule.rings = 4
 	for owner_type in RENDER_OWNERS:
 		var multimesh := MultiMesh.new()
 		multimesh.transform_format = MultiMesh.TRANSFORM_3D
 		multimesh.use_colors = false
 		multimesh.use_custom_data = false
-		multimesh.mesh = capsule
+		multimesh.mesh = _build_soldier_mesh(owner_type)
 		multimesh.instance_count = INITIAL_BATCH_CAPACITY
 		multimesh.visible_instance_count = 0
 		var instance := MultiMeshInstance3D.new()
 		instance.name = "SoldierBatch%d" % owner_type
 		instance.multimesh = multimesh
-		instance.material_override = _materials[owner_type]
+		instance.material_override = _soldier_material
 		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		instance.visible = false
 		_batch_root.add_child(instance)
@@ -187,9 +283,15 @@ func _update_render_batches() -> void:
 			continue
 		var slot: int = int(slots[owner_type])
 		var instance: MultiMeshInstance3D = _batches[owner_type]
+		var pos: Vector3 = (soldier as Node3D).position
+		var facing: float = float(soldier.get("facing"))
+		var phase: float = float(soldier.get("walk_phase"))
+		var bob: float = absf(sin(phase)) * 0.05
+		var waddle: float = sin(phase) * 0.075
+		var basis := Basis(Vector3.UP, facing) * Basis(Vector3.RIGHT, 0.055) * Basis(Vector3.BACK, waddle)
 		instance.multimesh.set_instance_transform(
 			slot,
-			Transform3D(Basis.IDENTITY, (soldier as Node3D).position + Vector3(0.0, SOLDIER_MESH_Y, 0.0))
+			Transform3D(basis, pos + Vector3(0.0, 0.015 + bob, 0.0))
 		)
 		slots[owner_type] = slot + 1
 
@@ -218,7 +320,7 @@ func _spawn_soldier(source_id: int, target_id: int, owner_type: int) -> void:
 	from_position.y = 0.0
 	to_position.y = 0.0
 	var soldier: Node3D = _get_soldier()
-	soldier.configure(owner_type, from_position, to_position, target_id, soldier_speed, _materials.get(owner_type, null))
+	soldier.configure(owner_type, from_position, to_position, target_id, soldier_speed, null, _rng.randf_range(0.0, TAU))
 	_active.append(soldier)
 
 func _random_offset(min_radius: float, max_radius: float) -> Vector3:

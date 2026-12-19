@@ -140,13 +140,25 @@ func _draw_tower(id: String, c: Vector2, r: float) -> void:
 			_dot(c, r, 0.0, 0.92, 0.05, acc)
 			_rect(c, r, -0.1, 0.1, 0.1, 0.23, DARK)
 		_:
-			# Classic tower (tower.tscn).
-			_rect(c, r, -0.42, 0.04, 0.42, 0.55, main)
-			_rect(c, r, -0.5, 0.55, 0.5, 0.6, acc)
-			_poly(c, r, [-0.5, 0.6, 0.5, 0.6, 0.0, 0.86], main)
-			draw_line(_pt(c, r, 0.0, 0.86), _pt(c, r, 0.0, 1.0), DARK, 2.0)
-			_poly(c, r, [0.0, 0.99, 0.0, 0.91, 0.32, 0.95], acc)
-			_rect(c, r, -0.12, 0.04, 0.12, 0.22, DARK)
+			# Classic tower (tower.tscn + stone trim, battlements, two-tier roof).
+			_rect(c, r, -0.48, 0.04, 0.48, 0.09, STONE)
+			_rect(c, r, -0.38, 0.10, 0.38, 0.50, main)
+			_rect(c, r, -0.43, 0.10, -0.36, 0.51, STONE)
+			_rect(c, r, 0.36, 0.10, 0.43, 0.51, STONE)
+			_rect(c, r, -0.47, 0.48, 0.47, 0.54, STONE)
+			_rect(c, r, -0.10, 0.10, 0.10, 0.25, DARK)
+			_rect(c, r, -0.16, 0.29, -0.08, 0.39, LAMP)
+			_rect(c, r, 0.08, 0.29, 0.16, 0.39, LAMP)
+			_rect(c, r, -0.065, 0.33, 0.065, 0.43, STONE)
+			_rect(c, r, -0.04, 0.35, 0.04, 0.41, acc)
+			_poly(c, r, [-0.37, 0.54, 0.37, 0.54, 0.18, 0.70, -0.18, 0.70], acc)
+			for i in 5:
+				var mx: float = -0.40 + 0.20 * float(i)
+				_rect(c, r, mx - 0.065, 0.54, mx + 0.065, 0.61, STONE)
+			_poly(c, r, [-0.18, 0.70, 0.18, 0.70, 0.0, 0.84], acc)
+			draw_line(_pt(c, r, 0.0, 0.84), _pt(c, r, 0.0, 1.0), DARK, 2.0)
+			_dot(c, r, 0.0, 0.86, 0.05, LAMP)
+			_poly(c, r, [0.0, 0.99, 0.0, 0.91, 0.30, 0.95], acc)
 
 func _pt(c: Vector2, r: float, x: float, y: float) -> Vector2:
 	return Vector2(c.x + x * r, c.y + r - y * 2.0 * r)
