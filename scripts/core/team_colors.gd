@@ -39,6 +39,8 @@ static var player_two_tone: bool = false
 static var player_pattern: String = "none"
 ## Equipped shop tower model ("classic" = the original tower.tscn model).
 static var player_tower: String = "classic"
+## Equipped shop troop skin (see scripts/soldiers/soldier_skins.gd).
+static var player_unit: String = "footman"
 static var player_soldier: Color = PLAYER_SOLDIER
 static var player_territory: Color = PLAYER_TERRITORY
 static var _pattern_cache: Dictionary = {}
@@ -59,6 +61,9 @@ static func set_player_look(primary: Color, secondary: Color, two_tone: bool, pa
 
 static func set_player_tower(id: String) -> void:
 	player_tower = id if id != "" else "classic"
+
+static func set_player_unit(id: String) -> void:
+	player_unit = id if id != "" else "footman"
 
 static func for_owner(owner_type: int) -> Color:
 	match owner_type:

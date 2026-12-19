@@ -207,7 +207,7 @@ func _build_top_bar() -> void:
 	_shop_button.text = "Shop"
 	_shop_button.focus_mode = Control.FOCUS_NONE
 	_shop_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_shop_button.tooltip_text = "Buy and equip team colors and patterns"
+	_shop_button.tooltip_text = "Buy and equip colors, patterns, towers and troops"
 	UiArt.style_button(_shop_button, Color(0.96, 0.62, 0.18), 17)
 	# The shop panel plays its own "open" sound.
 	_shop_button.set_meta(&"ui_sound", &"")

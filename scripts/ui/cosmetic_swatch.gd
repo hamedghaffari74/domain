@@ -1,8 +1,8 @@
 extends Control
 ## Code-drawn preview of one shop cosmetic: a circle for a solid color, a
-## split circle for a two-tone color, a textured square for a pattern and a
-## small tower silhouette for a tower model (drawn with the colors passed to
-## set_look, normally the equipped ones).
+## split circle for a two-tone color, a textured square for a pattern, a
+## small tower silhouette for a tower model and a chibi soldier silhouette
+## for a troop skin (drawn with the colors passed to set_look).
 
 const Cosmetics := preload("res://scripts/campaign/cosmetics.gd")
 const TeamColors := preload("res://scripts/core/team_colors.gd")
@@ -41,6 +41,9 @@ func _draw() -> void:
 	var type: String = String(item.get("type", ""))
 	if type == Cosmetics.TYPE_TOWER:
 		_draw_tower(String(item["id"]), c, r)
+		return
+	if type == Cosmetics.TYPE_UNIT:
+		_draw_unit(String(item["id"]), c, r)
 		return
 	if type == Cosmetics.TYPE_PATTERN:
 		var rect := Rect2(c - Vector2(r, r), Vector2(r, r) * 2.0)
@@ -159,6 +162,164 @@ func _draw_tower(id: String, c: Vector2, r: float) -> void:
 			draw_line(_pt(c, r, 0.0, 0.84), _pt(c, r, 0.0, 1.0), DARK, 2.0)
 			_dot(c, r, 0.0, 0.86, 0.05, LAMP)
 			_poly(c, r, [0.0, 0.99, 0.0, 0.91, 0.30, 0.95], acc)
+
+# --- Troop silhouettes ---------------------------------------------------------
+# Coordinates use the same normalized space as the tower icons (x in [-1, 1],
+# y in [0, 1] bottom-to-top). These mirror scripts/soldiers/soldier_skins.gd.
+
+func _draw_unit(id: String, c: Vector2, r: float) -> void:
+	var main: Color = primary
+	var second: Color = secondary if two_tone else primary
+	var acc: Color = second.darkened(0.3)
+	var light: Color = second.lightened(0.28)
+	var glow: Color = second.lightened(0.5)
+	var steel := Color(0.72, 0.75, 0.8)
+	var steel_dark := Color(0.42, 0.45, 0.5)
+	var skin := Color(0.9, 0.69, 0.52)
+	var leather := Color(0.45, 0.3, 0.18)
+	var dark := Color(0.27, 0.18, 0.12)
+	var gold := Color(0.95, 0.77, 0.32)
+	var white := Color(0.94, 0.92, 0.84)
+	match id:
+		"mace_guard":
+			# Stocky armored guard, big round shield and spiked mace.
+			_rect(c, r, -0.15, 0.05, -0.03, 0.26, dark)
+			_rect(c, r, 0.03, 0.05, 0.15, 0.26, dark)
+			_rect(c, r, -0.27, 0.24, 0.27, 0.56, main)
+			_rect(c, r, -0.24, 0.29, 0.24, 0.34, dark)
+			_rect(c, r, -0.17, 0.40, 0.17, 0.56, steel)
+			_rect(c, r, -0.04, 0.45, 0.04, 0.53, gold)
+			for s: float in [-1.0, 1.0]:
+				_dot(c, r, s * 0.27, 0.56, 0.095, steel_dark)
+				_rect(c, r, s * 0.27 - 0.05, 0.34, s * 0.27 + 0.05, 0.55, acc)
+			_dot(c, r, 0.0, 0.68, 0.135, skin)
+			_dot(c, r, 0.0, 0.735, 0.15, steel)
+			_rect(c, r, -0.17, 0.71, 0.17, 0.755, steel_dark)
+			_rect(c, r, -0.035, 0.80, 0.035, 0.91, light)
+			# Round shield (left)
+			_dot(c, r, -0.36, 0.44, 0.235, steel_dark)
+			_dot(c, r, -0.36, 0.44, 0.195, main)
+			draw_line(_pt(c, r, -0.36, 0.27), _pt(c, r, -0.36, 0.61), gold, 3.0, true)
+			draw_line(_pt(c, r, -0.53, 0.44), _pt(c, r, -0.19, 0.44), gold, 3.0, true)
+			_dot(c, r, -0.36, 0.44, 0.055, steel)
+			# Morningstar mace (right)
+			draw_line(_pt(c, r, 0.41, 0.18), _pt(c, r, 0.41, 0.80), leather, 4.0, true)
+			var mace_star := PackedVector2Array()
+			for i in 16:
+				var mace_a: float = TAU * float(i) / 16.0
+				var mace_rad: float = 0.20 if i % 2 == 0 else 0.12
+				mace_star.append(_pt(c, r, 0.41 + cos(mace_a) * mace_rad, 0.84 + sin(mace_a) * mace_rad))
+			draw_colored_polygon(mace_star, steel)
+			mace_star.append(mace_star[0])
+			draw_polyline(mace_star, OUTLINE, 1.5, true)
+			_dot(c, r, 0.41, 0.84, 0.06, gold)
+		"ranger":
+			# Hooded archer with cloak, quiver and a bow + arrow.
+			_poly(c, r, [-0.27, 0.24, 0.27, 0.24, 0.20, 0.60, -0.20, 0.60], acc)
+			_rect(c, r, -0.13, 0.05, -0.02, 0.25, dark)
+			_rect(c, r, 0.02, 0.05, 0.13, 0.25, dark)
+			_rect(c, r, -0.21, 0.24, 0.21, 0.55, main)
+			_rect(c, r, -0.22, 0.30, 0.22, 0.345, leather)
+			for s: float in [-1.0, 1.0]:
+				_rect(c, r, s * 0.23 - 0.045, 0.32, s * 0.23 + 0.045, 0.54, acc)
+			# Quiver + arrows over the back-right shoulder.
+			_rect(c, r, 0.17, 0.45, 0.29, 0.68, leather)
+			for q: float in [-0.055, 0.0, 0.055]:
+				draw_line(_pt(c, r, 0.23 + q, 0.68), _pt(c, r, 0.23 + q * 1.6, 0.88), white, 2.0, true)
+				_dot(c, r, 0.23 + q * 1.6, 0.90, 0.045, light)
+			_dot(c, r, 0.0, 0.67, 0.13, skin)
+			_dot(c, r, 0.0, 0.72, 0.145, main)
+			_poly(c, r, [-0.10, 0.78, 0.10, 0.78, 0.0, 0.95], main)
+			draw_line(_pt(c, r, -0.14, 0.66), _pt(c, r, 0.14, 0.66), acc, 2.0, true)
+			# Recurve bow (left) + horizontal arrow.
+			var bow_pts := PackedVector2Array()
+			for i in 9:
+				var t: float = float(i) / 8.0
+				var by: float = lerpf(0.20, 0.82, t)
+				var bx: float = -0.43 - 0.13 * sin(t * PI)
+				bow_pts.append(_pt(c, r, bx, by))
+			draw_polyline(bow_pts, leather, 3.5, true)
+			draw_line(_pt(c, r, -0.43, 0.20), _pt(c, r, -0.43, 0.82), white, 1.3, true)
+			draw_line(_pt(c, r, -0.53, 0.52), _pt(c, r, 0.58, 0.52), white, 2.4, true)
+			_poly(c, r, [0.54, 0.44, 0.70, 0.52, 0.54, 0.60], gold)
+			_poly(c, r, [-0.53, 0.47, -0.62, 0.52, -0.53, 0.57], light)
+		"knight":
+			# Full plate knight, great helm, big kite shield and broadsword.
+			_poly(c, r, [-0.27, 0.24, 0.27, 0.24, 0.22, 0.62, -0.22, 0.62], main)
+			_rect(c, r, -0.14, 0.04, -0.02, 0.25, steel_dark)
+			_rect(c, r, 0.02, 0.04, 0.14, 0.25, steel_dark)
+			_rect(c, r, -0.21, 0.25, 0.21, 0.55, main)
+			_rect(c, r, -0.15, 0.40, 0.15, 0.55, steel)
+			_rect(c, r, -0.035, 0.44, 0.035, 0.52, gold)
+			_rect(c, r, -0.23, 0.30, 0.23, 0.34, leather)
+			for s: float in [-1.0, 1.0]:
+				_dot(c, r, s * 0.25, 0.56, 0.095, steel)
+				_rect(c, r, s * 0.25 - 0.045, 0.32, s * 0.25 + 0.045, 0.54, acc)
+			# Great helm + gold band + visor slit + tall plume.
+			_rect(c, r, -0.15, 0.62, 0.15, 0.84, steel)
+			_poly(c, r, [-0.15, 0.84, 0.15, 0.84, 0.0, 0.94], steel)
+			_rect(c, r, -0.17, 0.64, 0.17, 0.68, gold)
+			_rect(c, r, -0.12, 0.74, 0.12, 0.775, steel_dark)
+			_rect(c, r, -0.03, 0.68, 0.03, 0.84, gold)
+			_rect(c, r, -0.04, 0.88, 0.04, 1.00, light)
+			# Kite shield (left) with gold cross.
+			_poly(c, r, [-0.52, 0.70, -0.22, 0.70, -0.22, 0.34, -0.37, 0.18, -0.52, 0.34], steel_dark)
+			_poly(c, r, [-0.49, 0.67, -0.25, 0.67, -0.25, 0.36, -0.37, 0.23, -0.49, 0.36], main)
+			draw_line(_pt(c, r, -0.37, 0.25), _pt(c, r, -0.37, 0.67), gold, 3.0, true)
+			draw_line(_pt(c, r, -0.49, 0.57), _pt(c, r, -0.25, 0.57), gold, 3.0, true)
+			_dot(c, r, -0.37, 0.57, 0.055, gold)
+			# Broadsword (right).
+			_poly(c, r, [0.34, 0.50, 0.42, 0.50, 0.42, 0.94, 0.38, 1.02, 0.34, 0.94], steel)
+			_rect(c, r, 0.26, 0.48, 0.50, 0.54, gold)
+			_rect(c, r, 0.35, 0.31, 0.41, 0.49, leather)
+			_dot(c, r, 0.38, 0.30, 0.05, gold)
+		"mage":
+			# Robed battle mage: pointed hat, glowing orb staff, spellbook.
+			_poly(c, r, [-0.32, 0.06, 0.32, 0.06, 0.21, 0.54, -0.21, 0.54], main)
+			_poly(c, r, [-0.12, 0.06, 0.12, 0.06, 0.19, 0.26, -0.19, 0.26], acc)
+			_rect(c, r, -0.21, 0.39, 0.21, 0.43, gold)
+			_poly(c, r, [-0.21, 0.43, 0.21, 0.43, 0.15, 0.62, -0.15, 0.62], main)
+			for s: float in [-1.0, 1.0]:
+				_rect(c, r, s * 0.21 - 0.045, 0.42, s * 0.21 + 0.045, 0.58, acc)
+			_dot(c, r, 0.0, 0.69, 0.125, skin)
+			# Wide-brimmed pointed hat with gold band + star.
+			_rect(c, r, -0.27, 0.75, 0.27, 0.795, main)
+			_poly(c, r, [-0.20, 0.79, 0.20, 0.79, 0.0, 1.04], main)
+			_rect(c, r, -0.205, 0.79, 0.205, 0.83, gold)
+			_poly(c, r, [-0.04, 0.87, 0.04, 0.87, 0.0, 0.95], gold)
+			_poly(c, r, [0.0, 0.83, 0.04, 0.87, 0.0, 0.91, -0.04, 0.87], gold)
+			# Open spellbook (left).
+			_poly(c, r, [-0.50, 0.44, -0.30, 0.40, -0.26, 0.54, -0.46, 0.58], acc)
+			_poly(c, r, [-0.47, 0.44, -0.31, 0.41, -0.28, 0.51, -0.44, 0.54], white)
+			# Staff with glowing orb (right).
+			draw_line(_pt(c, r, 0.37, 0.10), _pt(c, r, 0.37, 0.78), leather, 4.0, true)
+			_rect(c, r, 0.31, 0.76, 0.43, 0.82, gold)
+			_dot(c, r, 0.37, 0.89, 0.115, glow)
+			_dot(c, r, 0.37, 0.89, 0.05, white)
+		_:
+			# Default Footman: kettle helmet, round shield, upright spear.
+			_rect(c, r, -0.13, 0.05, -0.02, 0.26, dark)
+			_rect(c, r, 0.02, 0.05, 0.13, 0.26, dark)
+			_rect(c, r, -0.21, 0.23, 0.21, 0.55, main)
+			_rect(c, r, -0.22, 0.30, 0.22, 0.345, leather)
+			_rect(c, r, -0.04, 0.30, 0.04, 0.345, gold)
+			for s: float in [-1.0, 1.0]:
+				_rect(c, r, s * 0.24 - 0.045, 0.33, s * 0.24 + 0.045, 0.54, acc)
+				_dot(c, r, s * 0.24, 0.56, 0.075, steel_dark)
+			_dot(c, r, 0.0, 0.67, 0.13, skin)
+			_dot(c, r, 0.0, 0.73, 0.145, steel)
+			_rect(c, r, -0.17, 0.70, 0.17, 0.745, steel_dark)
+			_rect(c, r, -0.03, 0.80, 0.03, 0.91, light)
+			# Round shield (left).
+			_dot(c, r, -0.36, 0.44, 0.20, steel_dark)
+			_dot(c, r, -0.36, 0.44, 0.165, main)
+			draw_line(_pt(c, r, -0.36, 0.30), _pt(c, r, -0.36, 0.58), gold, 2.5, true)
+			draw_line(_pt(c, r, -0.50, 0.44), _pt(c, r, -0.22, 0.44), gold, 2.5, true)
+			# Upright spear + pennant (right).
+			draw_line(_pt(c, r, 0.38, 0.18), _pt(c, r, 0.38, 0.88), leather, 3.5, true)
+			_poly(c, r, [0.33, 0.86, 0.43, 0.86, 0.38, 1.00], steel)
+			_poly(c, r, [0.38, 0.82, 0.56, 0.86, 0.38, 0.90], light)
+			_rect(c, r, 0.33, 0.80, 0.43, 0.84, gold)
 
 func _pt(c: Vector2, r: float, x: float, y: float) -> Vector2:
 	return Vector2(c.x + x * r, c.y + r - y * 2.0 * r)

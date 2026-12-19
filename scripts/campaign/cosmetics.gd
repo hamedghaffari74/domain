@@ -9,6 +9,8 @@ extends RefCounted
 ##   "pattern"  simple texture drawn with the equipped colors (own slot)
 ##   "tower"    3D tower model for player towers (own slot; models are built
 ##              in scripts/towers/tower_skins.gd)
+##   "unit"     troop skin for the player's moving soldiers (own slot; models
+##              are built in scripts/soldiers/soldier_skins.gd)
 ##
 ## To add an item: append a Dictionary to ITEMS with a unique id. Avoid
 ## blue / purple / gray so the player never looks like an enemy or neutral.
@@ -16,6 +18,7 @@ extends RefCounted
 const DEFAULT_COLOR := "red"
 const DEFAULT_PATTERN := "none"
 const DEFAULT_TOWER := "classic"
+const DEFAULT_UNIT := "footman"
 const COLOR_PRICE := 100
 const TOWER_PRICE := 1000
 
@@ -23,6 +26,7 @@ const TYPE_COLOR := "color"
 const TYPE_TWO_TONE := "two_tone"
 const TYPE_PATTERN := "pattern"
 const TYPE_TOWER := "tower"
+const TYPE_UNIT := "unit"
 
 const ITEMS := [
 	# --- Default (free) ---------------------------------------------------
@@ -73,6 +77,12 @@ const ITEMS := [
 	{"id": "pagoda", "type": "tower", "name": "Pagoda", "price": 1000},
 	{"id": "crystal", "type": "tower", "name": "Crystal Citadel", "price": 1000},
 	{"id": "lighthouse", "type": "tower", "name": "Lighthouse", "price": 1000},
+	# --- Troop skins for the moving soldiers (premium) ---------------------
+	{"id": "footman", "type": "unit", "name": "Footman", "price": 0},
+	{"id": "mace_guard", "type": "unit", "name": "Mace Guard", "price": 1600},
+	{"id": "ranger", "type": "unit", "name": "Royal Ranger", "price": 1900},
+	{"id": "knight", "type": "unit", "name": "Crown Knight", "price": 2400},
+	{"id": "mage", "type": "unit", "name": "Battle Mage", "price": 2900},
 ]
 
 ## The item dictionary for `id`, or {} when unknown.
@@ -99,7 +109,7 @@ static func slot_of(id: String) -> String:
 	if item.is_empty():
 		return ""
 	var type: String = String(item["type"])
-	if type == TYPE_PATTERN or type == TYPE_TOWER:
+	if type == TYPE_PATTERN or type == TYPE_TOWER or type == TYPE_UNIT:
 		return type
 	return TYPE_COLOR
 

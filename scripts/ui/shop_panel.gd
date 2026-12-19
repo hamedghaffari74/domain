@@ -1,7 +1,8 @@
 extends Control
 ## Shop overlay on the campaign map: buy and equip team colors (solid and
-## two-tone, 100 coins), simple patterns (more expensive) and tower models
-## (1000 coins, player towers only) with coins.
+## two-tone, 100 coins), simple patterns (more expensive), tower models
+## (1000 coins, player towers only) and troop skins for the moving soldiers
+## with coins.
 ## Built entirely in code. All state goes through CampaignManager
 ## (buy_cosmetic / equip_cosmetic); the catalog is scripts/campaign/cosmetics.gd.
 
@@ -17,7 +18,7 @@ const CARD_BG := Color(1.0, 0.95, 0.84)
 const CARD_BORDER := Color(0.45, 0.3, 0.16)
 const TEXT_DARK := Color(0.3, 0.2, 0.1)
 const EQUIPPED_COLOR := Color(0.32, 0.7, 0.36)
-const TABS := [["color", "Colors"], ["two_tone", "Two-Tone"], ["pattern", "Patterns"], ["tower", "Towers"]]
+const TABS := [["color", "Colors"], ["two_tone", "Two-Tone"], ["pattern", "Patterns"], ["tower", "Towers"], ["unit", "Troops"]]
 
 var _tab: String = "color"
 var _card: PanelContainer
@@ -198,9 +199,10 @@ func _make_card(item: Dictionary) -> Control:
 	v.add_theme_constant_override("separation", 4)
 	panel.add_child(v)
 	var swatch := CosmeticSwatch.new()
-	var is_tower: bool = String(item.get("type", "")) == Cosmetics.TYPE_TOWER
+	var item_type: String = String(item.get("type", ""))
+	var tall_preview: bool = item_type == Cosmetics.TYPE_TOWER or item_type == Cosmetics.TYPE_UNIT
 	swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	swatch.custom_minimum_size = Vector2(0, 84 if is_tower else 56)
+	swatch.custom_minimum_size = Vector2(0, 84 if tall_preview else 56)
 	v.add_child(swatch)
 	swatch.set_look(TeamColors.player_primary, TeamColors.player_secondary, TeamColors.player_two_tone)
 	swatch.setup(item)
@@ -274,12 +276,15 @@ func _update_preview() -> void:
 	var color_item: Dictionary = Cosmetics.get_item(color_id)
 	var pattern_item: Dictionary = Cosmetics.get_item(pattern_id)
 	var tower_item: Dictionary = Cosmetics.get_item(CampaignManager.get_equipped_tower_id())
+	var unit_item: Dictionary = Cosmetics.get_item(CampaignManager.get_equipped_unit_id())
 	_preview.set_look(TeamColors.player_primary, TeamColors.player_secondary, TeamColors.player_two_tone)
 	if _tab == Cosmetics.TYPE_TOWER and not tower_item.is_empty():
 		_preview.setup(tower_item)
+	elif _tab == Cosmetics.TYPE_UNIT and not unit_item.is_empty():
+		_preview.setup(unit_item)
 	else:
 		_preview.setup(pattern_item if pattern_id != Cosmetics.DEFAULT_PATTERN else color_item)
-	_preview_label.text = "Your look: %s + %s  |  Tower: %s" % [String(color_item.get("name", "?")), String(pattern_item.get("name", "Plain")), String(tower_item.get("name", "Classic Tower"))]
+	_preview_label.text = "Your look: %s + %s  |  Tower: %s  |  Troops: %s" % [String(color_item.get("name", "?")), String(pattern_item.get("name", "Plain")), String(tower_item.get("name", "Classic Tower")), String(unit_item.get("name", "Footman"))]
 
 func _show_message(text: String, good: bool) -> void:
 	_message.text = text

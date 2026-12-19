@@ -68,11 +68,12 @@ var _focus_level_id: int = -1
 ## open; saved victories, medals, rewards and the saved unlock list are untouched.
 var _dev_unlock_all: bool = false
 ## Shop: bought (non-free) cosmetic ids and the equipped color / pattern.
-## Saved under the optional "cosmetics" key: {owned, color, pattern, tower}.
+## Saved under the optional "cosmetics" key: {owned, color, pattern, tower, unit}.
 var _owned_cosmetics: Array[String] = []
 var _equipped_color: String = Cosmetics.DEFAULT_COLOR
 var _equipped_pattern: String = Cosmetics.DEFAULT_PATTERN
 var _equipped_tower: String = Cosmetics.DEFAULT_TOWER
+var _equipped_unit: String = Cosmetics.DEFAULT_UNIT
 ## Extra data sections owned by other systems (currently the settlement). They
 ## live in this same save file so the whole game has one progress file and one
 ## crash-safe writer; CampaignManager only stores and returns them verbatim.
@@ -684,7 +685,7 @@ func is_cosmetic_owned(id: String) -> bool:
 	return Cosmetics.has_item(id) and (Cosmetics.is_free(id) or _owned_cosmetics.has(id))
 
 func is_cosmetic_equipped(id: String) -> bool:
-	return id == _equipped_color or id == _equipped_pattern or id == _equipped_tower
+	return id == _equipped_color or id == _equipped_pattern or id == _equipped_tower or id == _equipped_unit
 
 func get_equipped_color_id() -> String:
 	return _equipped_color
@@ -694,6 +695,9 @@ func get_equipped_pattern_id() -> String:
 
 func get_equipped_tower_id() -> String:
 	return _equipped_tower
+
+func get_equipped_unit_id() -> String:
+	return _equipped_unit
 
 func get_cosmetic_price(id: String) -> int:
 	return int(Cosmetics.get_item(id).get("price", 0))
@@ -716,7 +720,7 @@ func buy_cosmetic(id: String) -> Dictionary:
 	cosmetics_changed.emit()
 	return {"ok": true, "reason": ""}
 
-## Equips an owned item in its slot (color or pattern). False if not owned.
+## Equips an owned item in its slot (color, pattern, tower or troop skin). False if not owned.
 func equip_cosmetic(id: String) -> bool:
 	if not is_cosmetic_owned(id):
 		return false
@@ -733,6 +737,8 @@ func _equip_slot(id: String) -> void:
 		_equipped_pattern = id
 	elif slot == Cosmetics.TYPE_TOWER:
 		_equipped_tower = id
+	elif slot == Cosmetics.TYPE_UNIT:
+		_equipped_unit = id
 	else:
 		_equipped_color = id
 	_apply_cosmetics()
@@ -747,6 +753,7 @@ func _apply_cosmetics() -> void:
 	var two_tone: bool = String(item["type"]) == Cosmetics.TYPE_TWO_TONE
 	TeamColors.set_player_look(primary, secondary, two_tone, _equipped_pattern)
 	TeamColors.set_player_tower(_equipped_tower)
+	TeamColors.set_player_unit(_equipped_unit)
 
 func _load_cosmetics(value: Variant) -> void:
 	var owned: Array[String] = []
@@ -754,6 +761,7 @@ func _load_cosmetics(value: Variant) -> void:
 	_equipped_color = Cosmetics.DEFAULT_COLOR
 	_equipped_pattern = Cosmetics.DEFAULT_PATTERN
 	_equipped_tower = Cosmetics.DEFAULT_TOWER
+	_equipped_unit = Cosmetics.DEFAULT_UNIT
 	if typeof(value) != TYPE_DICTIONARY:
 		return
 	var dict: Dictionary = value
@@ -773,6 +781,9 @@ func _load_cosmetics(value: Variant) -> void:
 	var tower_id: String = str(dict.get("tower", Cosmetics.DEFAULT_TOWER))
 	if is_cosmetic_owned(tower_id) and Cosmetics.slot_of(tower_id) == Cosmetics.TYPE_TOWER:
 		_equipped_tower = tower_id
+	var unit_id: String = str(dict.get("unit", Cosmetics.DEFAULT_UNIT))
+	if is_cosmetic_owned(unit_id) and Cosmetics.slot_of(unit_id) == Cosmetics.TYPE_UNIT:
+		_equipped_unit = unit_id
 
 ## TEMPORARY developer helper (shop "DEV +1000" button, debug runs only).
 func dev_add_coins(amount: int) -> void:
@@ -826,7 +837,7 @@ func _save_progress() -> void:
 		"coins": _coins,
 		"gems": _gems,
 		"levels": _level_progress,
-		"cosmetics": {"owned": _owned_cosmetics, "color": _equipped_color, "pattern": _equipped_pattern, "tower": _equipped_tower},
+		"cosmetics": {"owned": _owned_cosmetics, "color": _equipped_color, "pattern": _equipped_pattern, "tower": _equipped_tower, "unit": _equipped_unit},
 	}
 	# System-owned sections (settlement, ...) are written only once they exist,
 	# so a player who never opens the village keeps the exact old save file.
