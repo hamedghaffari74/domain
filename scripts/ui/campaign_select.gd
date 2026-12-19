@@ -11,6 +11,7 @@ const CloudLayer := preload("res://scripts/ui/cloud_layer.gd")
 const LevelPanel := preload("res://scripts/ui/level_panel.gd")
 const GameIcon := preload("res://scripts/ui/game_icon.gd")
 const UiArt := preload("res://scripts/ui/ui_art.gd")
+const ShopIcon := preload("res://scripts/ui/shop_icon.gd")
 const ShopPanel := preload("res://scripts/ui/shop_panel.gd")
 const OfflineRewardPopup := preload("res://scripts/settlement/offline_reward_popup.gd")
 
@@ -204,11 +205,18 @@ func _build_top_bar() -> void:
 	_title_label.add_theme_color_override("font_color", Color(0.35, 0.22, 0.12))
 	row.add_child(_title_label)
 	_shop_button = Button.new()
-	_shop_button.text = "Shop"
 	_shop_button.focus_mode = Control.FOCUS_NONE
+	_shop_button.custom_minimum_size = Vector2(58, 46)
 	_shop_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_shop_button.tooltip_text = "Buy and equip colors, patterns, towers and troops"
 	UiArt.style_button(_shop_button, Color(0.96, 0.62, 0.18), 17)
+	var shop_button_icon := ShopIcon.new()
+	shop_button_icon.set_anchors_preset(Control.PRESET_FULL_RECT)
+	shop_button_icon.offset_left = 8
+	shop_button_icon.offset_right = -8
+	shop_button_icon.offset_top = 4
+	shop_button_icon.offset_bottom = -5
+	_shop_button.add_child(shop_button_icon)
 	# The shop panel plays its own "open" sound.
 	_shop_button.set_meta(&"ui_sound", &"")
 	_shop_button.pressed.connect(_on_shop_pressed)

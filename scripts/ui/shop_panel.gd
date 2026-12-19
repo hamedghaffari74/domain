@@ -10,6 +10,7 @@ signal closed
 
 const UiArt := preload("res://scripts/ui/ui_art.gd")
 const GameIcon := preload("res://scripts/ui/game_icon.gd")
+const ShopIcon := preload("res://scripts/ui/shop_icon.gd")
 const Cosmetics := preload("res://scripts/campaign/cosmetics.gd")
 const TeamColors := preload("res://scripts/core/team_colors.gd")
 const CosmeticSwatch := preload("res://scripts/ui/cosmetic_swatch.gd")
@@ -84,17 +85,19 @@ func _build() -> void:
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 12)
 	_card.add_child(col)
-	# Header: title, (debug) coins helper, coin pill, close.
+	# Header: market-stall icon (instead of the word "Shop"), (debug) coins
+	# helper, coin pill, close.
 	var header := HBoxContainer.new()
 	header.add_theme_constant_override("separation", 12)
 	col.add_child(header)
-	var title := Label.new()
-	title.text = "Shop"
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 30)
-	title.add_theme_color_override("font_color", TEXT_DARK)
-	header.add_child(title)
+	var header_left := HBoxContainer.new()
+	header_left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header_left.alignment = BoxContainer.ALIGNMENT_BEGIN
+	header.add_child(header_left)
+	var shop_badge := ShopIcon.new()
+	shop_badge.custom_minimum_size = Vector2(58, 52)
+	shop_badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	header_left.add_child(shop_badge)
 	# TEMPORARY developer helper; never shown in release exports.
 	if OS.is_debug_build():
 		var dev := Button.new()
