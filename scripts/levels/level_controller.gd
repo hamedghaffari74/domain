@@ -16,6 +16,7 @@ const TowerData := preload("res://scripts/towers/tower_data.gd")
 const TowerViewScene := preload("res://scenes/towers/tower.tscn")
 const DifficultyPresets := preload("res://scripts/core/difficulty.gd")
 const EnemyAIScript := preload("res://scripts/ai/enemy_ai.gd")
+const LevelLayoutScript := preload("res://scripts/levels/level_layout.gd")
 ## Every AI-controlled faction. ENEMY2 only appears in levels 7+; the two
 ## enemies are hostile to the player and to each other (free-for-all).
 const ENEMY_OWNERS: Array[int] = [TowerData.Owner.ENEMY, TowerData.Owner.ENEMY2]
@@ -51,6 +52,19 @@ var _current_player_production_rate := 1.0
 var _ais: Array = []
 ## True when the layout starts with two enemy factions (levels 7+).
 var _multi_enemy := false
+## Crown Hunt state (only used when the layout objective is CROWN_HUNT).
+var _crown_mode := false
+var _crown_tower_id := -1
+var _crown_hold_seconds := 15.0
+var _crown_hold_time := 0.0
+var _crown_hud_accum := 0.0
+## Single-player: which owner currently holds the crown (timer resets when it
+## changes; both the player and the AI can win by filling the timer).
+var _crown_single_holder: int = TowerData.Owner.NEUTRAL
+## Rewarded-ad attempt state (local defense-in-depth). Source of truth for
+## "one reward per attempt" is RewardedAdsManager, but we also guard locally.
+var _ad_attempt_id := ""
+var _ad_reward_applied := false
 ## Audio bookkeeping only (never read by game rules): last known owner per
 ## tower and the player's city count, used to pick capture / lost / city
 ## sounds, plus the frame of the last capture sound so the combat hit that
@@ -59,11 +73,34 @@ var _known_owners: Dictionary = {}
 var _player_city_count := 0
 var _capture_sound_frame := -1
 
+# --- Online 1v1 state (host-authoritative, relayed by MultiplayerManager) ---
+const MP_SNAPSHOT_INTERVAL := 0.1
+var _mp_active := false
+var _mp_host := false
+var _mp_local_owner: int = TowerData.Owner.PLAYER
+var _mp_remote_owner: int = TowerData.Owner.ENEMY
+var _mp_map_id := 1
+var _mp_mode := "conquest"
+var _mp_snapshot_accum := 0.0
+var _mp_peer_gone_handled := false
+var _mp_crown_last_owner := -1
+var _production_rates: Dictionary = {}
+
 func _ready() -> void:
+	_mp_active = has_node("/root/MultiplayerManager") and MultiplayerManager.is_in_match()
+	if _mp_active:
+		_mp_host = MultiplayerManager.is_host()
+		_mp_map_id = MultiplayerManager.get_map_id()
+		_mp_mode = MultiplayerManager.get_mode()
+		_mp_local_owner = TowerData.Owner.PLAYER if _mp_host else TowerData.Owner.ENEMY
+		_mp_remote_owner = TowerData.Owner.ENEMY if _mp_host else TowerData.Owner.PLAYER
 	_layout = _load_layout()
 	_apply_layout()
 	_army_manager.setup(_tower_manager)
-	_setup_ais()
+	if _mp_active:
+		_setup_multiplayer_scene()
+	else:
+		_setup_ais()
 	var towers: Array = _tower_manager.get_towers()
 	_territory.build(towers)
 	_spawn_tower_views()
@@ -77,18 +114,27 @@ func _ready() -> void:
 	_territory.territory_updated.connect(_on_territory_updated)
 
 	_hud.back_pressed.connect(_on_back_pressed)
+	_hud.ad_reward_pressed.connect(_on_ad_reward_pressed)
 	_result_screen.retry_pressed.connect(_on_retry_pressed)
 	_result_screen.campaign_pressed.connect(_on_back_pressed)
 	_tutorial.highlight_requested.connect(_on_tutorial_highlight)
+	if _mp_active:
+		_hud.set_ad_button_state("", true, false)
+		_setup_multiplayer_hooks()
+	else:
+		_setup_rewarded_ads()
 
 	for tower in towers:
 		_known_owners[tower.id] = tower.owner_type
-	_player_city_count = int(_territory.get_owner_city_count(TowerData.Owner.PLAYER))
+	_player_city_count = int(_territory.get_owner_city_count(_local_owner_type()))
 	AudioManager.play_music(&"gameplay")
 
 	_apply_difficulty()
 	_recalculate_capacities()
 	_update_hud()
+	_setup_crown_hunt()
+	if _crown_mode and not _mp_active:
+		_hud.set_back_label("Crown Hunt")
 	if _layout.show_tutorial:
 		_tutorial.begin(CampaignManager.get_tutorial_step(), CampaignManager.is_tutorial_skipped())
 
@@ -111,9 +157,65 @@ func _setup_ais() -> void:
 	for ai in _ais:
 		ai.setup(_tower_manager)
 
+func _setup_multiplayer_scene() -> void:
+	# Two human players only: no AI, no local production/combat on the guest.
+	_ais = []
+	_multi_enemy = false
+	_ai.process_mode = Node.PROCESS_MODE_DISABLED
+	if not _mp_host:
+		_tower_manager.set_production_enabled(false)
+		_army_manager.set_visual_only(true)
+
+func _setup_multiplayer_hooks() -> void:
+	MultiplayerManager.network_message.connect(_on_mp_network_message)
+	MultiplayerManager.peer_left.connect(_on_mp_peer_left)
+	MultiplayerManager.disconnected.connect(_on_mp_disconnected)
+	if _mp_host:
+		_tower_manager.dispatch_requested.connect(_on_mp_dispatch_requested)
+
+func _mp_disconnect_hooks() -> void:
+	if has_node("/root/MultiplayerManager"):
+		_disconnect_mp_signal("network_message", Callable(self, "_on_mp_network_message"))
+		_disconnect_mp_signal("peer_left", Callable(self, "_on_mp_peer_left"))
+		_disconnect_mp_signal("disconnected", Callable(self, "_on_mp_disconnected"))
+	if _tower_manager != null and is_instance_valid(_tower_manager):
+		var cb := Callable(self, "_on_mp_dispatch_requested")
+		if _tower_manager.dispatch_requested.is_connected(cb):
+			_tower_manager.dispatch_requested.disconnect(cb)
+
+func _disconnect_mp_signal(signal_name: String, callable: Callable) -> void:
+	if MultiplayerManager.has_signal(signal_name) and MultiplayerManager.is_connected(signal_name, callable):
+		MultiplayerManager.disconnect(signal_name, callable)
+
+func _local_owner_type() -> int:
+	return _mp_local_owner if _mp_active else TowerData.Owner.PLAYER
+
 # --- Level data ----------------------------------------------------------
 
 func _load_layout() -> Resource:
+	_crown_mode = false
+	if _mp_active:
+		_level_id = _mp_map_id
+		var mp_path: String = MultiplayerManager.get_map_layout_path()
+		var mp_layout: Resource = load(mp_path)
+		if mp_layout == null:
+			push_error("Level: could not load multiplayer map %s" % mp_path)
+			mp_layout = load(FALLBACK_LAYOUT_PATH)
+		_crown_mode = _mp_mode == "crown" and _is_crown_layout(mp_layout)
+		return mp_layout
+	if CampaignManager.is_crown_mode():
+		_level_id = CampaignManager.get_current_crown_id()
+		var path: String = FALLBACK_LAYOUT_PATH
+		var crown_level = CampaignManager.get_crown_level(_level_id)
+		if crown_level != null and not crown_level.layout_path.is_empty():
+			path = crown_level.layout_path
+		var crown_layout: Resource = load(path)
+		if crown_layout == null:
+			push_error("Level: could not load Crown Hunt layout %s, falling back to Level 1" % path)
+			_level_id = 1
+			crown_layout = load(FALLBACK_LAYOUT_PATH)
+		_crown_mode = _is_crown_layout(crown_layout)
+		return crown_layout
 	_level_id = CampaignManager.get_current_level_id()
 	var path: String = FALLBACK_LAYOUT_PATH
 	var level = CampaignManager.get_level(_level_id)
@@ -126,7 +228,13 @@ func _load_layout() -> Resource:
 		push_error("Level: could not load layout %s, falling back to Level 1" % path)
 		_level_id = 1
 		layout = load(FALLBACK_LAYOUT_PATH)
+	_crown_mode = _is_crown_layout(layout)
 	return layout
+
+func _is_crown_layout(layout: Resource) -> bool:
+	if layout == null or not layout.has_method("is_crown_hunt"):
+		return false
+	return bool(layout.call("is_crown_hunt"))
 
 ## Pushes the layout into every system that depends on the map: board,
 ## camera framing, territory bounds, scenery, and the tower list.
@@ -165,7 +273,7 @@ func _begin_drag(screen_position: Vector2) -> void:
 	if tower_id == -1:
 		return
 	var tower = _tower_manager.get_tower(tower_id)
-	if tower == null or tower.owner_type != TowerData.Owner.PLAYER:
+	if tower == null or tower.owner_type != _local_owner_type():
 		return
 	if tower.soldier_count < 2:
 		return
@@ -203,8 +311,27 @@ func _end_drag(screen_position: Vector2) -> void:
 		return
 	var source = _tower_manager.get_tower(source_id)
 	var target = _tower_manager.get_tower(target_id)
-	if source != null and target != null and _tower_manager.is_route_blocked(source.world_position, target.world_position):
+	if source == null or target == null:
+		return
+	if _tower_manager.is_route_blocked(source.world_position, target.world_position):
 		AudioManager.play_ui(&"error")
+		return
+	if _mp_active:
+		if _game_over:
+			return
+		if _mp_host:
+			if _tower_manager.request_dispatch(source_id, target_id):
+				AudioManager.play_sfx(&"dispatch")
+		else:
+			# Guest sends its order to the host; the host validates it and
+			# broadcasts the real dispatch back as a visual event.
+			if _tower_manager.get_dispatch_count(source.soldier_count) >= 1:
+				MultiplayerManager.send_relay({
+					"type": "cmd_dispatch",
+					"source_id": source_id,
+					"target_id": target_id,
+				})
+				AudioManager.play_sfx(&"dispatch")
 		return
 	if _tower_manager.request_dispatch(source_id, target_id):
 		AudioManager.play_sfx(&"dispatch")
@@ -272,6 +399,13 @@ func _on_tower_captured(tower_id: int, new_owner: int) -> void:
 	if new_owner == TowerData.Owner.PLAYER:
 		_player_captures += 1
 		_tutorial.notify_event("capture")
+	if _crown_mode and tower_id == _crown_tower_id:
+		_crown_hold_time = 0.0
+		if _mp_active:
+			_mp_crown_last_owner = new_owner
+		else:
+			_crown_single_holder = new_owner
+		_update_crown_hud()
 	_check_game_over()
 	_update_hud()
 
@@ -280,7 +414,7 @@ func _on_territory_updated() -> void:
 	var towers: Array = _tower_manager.get_towers()
 	_city.build(_territory, towers)
 	_scenery.build(_territory, towers)
-	var cities: int = int(_territory.get_owner_city_count(TowerData.Owner.PLAYER))
+	var cities: int = int(_territory.get_owner_city_count(_local_owner_type()))
 	if cities > _player_city_count and not _game_over:
 		AudioManager.play_sfx(&"city_formed")
 	_player_city_count = cities
@@ -289,6 +423,12 @@ func _on_territory_updated() -> void:
 ## Reads the difficulty chosen on the campaign screen and applies it to the
 ## enemy side only: starting soldiers, production multiplier, and AI preset.
 func _apply_difficulty() -> void:
+	if _mp_active:
+		# Online 1v1 uses the layout's symmetric starting soldiers for both sides.
+		_difficulty = DifficultyPresets.Level.NORMAL
+		_enemy_production_multiplier = 1.0
+		_hud.set_difficulty("Online")
+		return
 	_difficulty = CampaignManager.get_difficulty()
 	var preset: Dictionary = DifficultyPresets.get_preset(_difficulty)
 	_enemy_production_multiplier = float(preset["enemy_production_multiplier"])
@@ -327,14 +467,17 @@ func _recalculate_production_rates(player_area: float, enemy_areas: Dictionary) 
 	var bonus: float = _tower_manager.config.production_bonus
 	var player_rate: float = base_rate + float(floor(player_area / area_per_bonus)) * bonus
 	_current_player_production_rate = player_rate
+	_production_rates[TowerData.Owner.PLAYER] = player_rate
 	_tower_manager.set_owner_production_rate(TowerData.Owner.PLAYER, player_rate)
 	for enemy_owner in enemy_areas.keys():
 		var enemy_area: float = float(enemy_areas[enemy_owner])
 		var enemy_rate: float = (base_rate + float(floor(enemy_area / area_per_bonus)) * bonus) * _enemy_production_multiplier
+		_production_rates[int(enemy_owner)] = enemy_rate
 		_tower_manager.set_owner_production_rate(int(enemy_owner), enemy_rate)
 
 func _update_hud() -> void:
-	var player_area: float = _territory.get_owner_area(TowerData.Owner.PLAYER)
+	var local_owner: int = _local_owner_type()
+	var player_area: float = _territory.get_owner_area(local_owner)
 	var total_area: float = _territory.get_total_area()
 	var percent := 0.0
 	if total_area > 0.0:
@@ -342,17 +485,326 @@ func _update_hud() -> void:
 	_hud.update_stats({
 		"percent": percent,
 		"area": player_area,
-		"cities": _territory.get_owner_city_count(TowerData.Owner.PLAYER),
-		"soldiers": _tower_manager.get_total_soldiers(TowerData.Owner.PLAYER),
-		"towers_owned": _tower_manager.get_owned_tower_count(TowerData.Owner.PLAYER),
+		"cities": _territory.get_owner_city_count(local_owner),
+		"soldiers": _tower_manager.get_total_soldiers(local_owner),
+		"towers_owned": _tower_manager.get_owned_tower_count(local_owner),
 		"tower_total": _tower_manager.get_tower_count(),
-		"capacity": _tower_manager.get_owner_capacity(TowerData.Owner.PLAYER),
-		"production": _current_player_production_rate,
-		"population": _territory.get_owner_population(TowerData.Owner.PLAYER),
+		"capacity": _tower_manager.get_owner_capacity(local_owner),
+		"production": float(_production_rates.get(local_owner, _current_player_production_rate)),
+		"population": _territory.get_owner_population(local_owner),
 	})
+
+# --- Online 1v1 relay protocol --------------------------------------------
+
+func _mp_check_host_game_over() -> void:
+	if not _mp_host or _game_over:
+		return
+	var host_count: int = _tower_manager.get_owned_tower_count(TowerData.Owner.PLAYER)
+	var guest_count: int = _tower_manager.get_owned_tower_count(TowerData.Owner.ENEMY)
+	if host_count == 0:
+		_mp_finish(TowerData.Owner.ENEMY, "elimination")
+	elif guest_count == 0:
+		_mp_finish(TowerData.Owner.PLAYER, "elimination")
+
+func _mp_finish(winner: int, reason: String) -> void:
+	if _game_over:
+		return
+	_game_over = true
+	_drag_source = -1
+	_drag_target = -1
+	if _mp_host:
+		MultiplayerManager.send_relay({"type": "game_over", "winner": winner, "reason": reason})
+	AudioManager.stop_music(0.8)
+	var local_won: bool = winner == _mp_local_owner
+	AudioManager.play_sfx(&"victory" if local_won else &"defeat")
+	var mode_name := "Crown Hunt" if _mp_mode == "crown" else "Normal"
+	var subtitle := "%s  •  %s" % [MultiplayerManager.get_map_name(_mp_map_id), mode_name]
+	var message := ""
+	if reason == "crown":
+		if local_won:
+			message = "You held the crown for %d seconds." % int(round(_crown_hold_seconds))
+		else:
+			message = "Your opponent held the crown for %d seconds." % int(round(_crown_hold_seconds))
+	else:
+		if local_won:
+			message = "You captured all enemy towers."
+		else:
+			message = "Your opponent captured all of your towers."
+	if not _mp_host:
+		message += "\nHost can start a rematch."
+	_result_screen.show_online_result(
+		"VICTORY" if local_won else "DEFEAT",
+		subtitle,
+		message,
+		Color(1.0, 0.86, 0.35) if local_won else Color(0.95, 0.45, 0.4),
+		_mp_host
+	)
+
+func _mp_end_due_peer(reason: String) -> void:
+	if _mp_peer_gone_handled:
+		return
+	_mp_peer_gone_handled = true
+	_game_over = true
+	_drag_source = -1
+	_drag_target = -1
+	AudioManager.stop_music(0.8)
+	_result_screen.show_online_result(
+		"MATCH ENDED",
+		"Opponent disconnected",
+		reason,
+		Color(1.0, 0.8, 0.4),
+		false
+	)
+
+func _on_mp_peer_left() -> void:
+	if not _mp_active:
+		return
+	_mp_end_due_peer("The other player left the match.")
+
+func _on_mp_disconnected(reason: String) -> void:
+	if not _mp_active:
+		return
+	_mp_end_due_peer("Connection lost: %s" % reason)
+
+func _on_mp_dispatch_requested(source_id: int, target_id: int, owner_type: int, count: int) -> void:
+	if not _mp_active or not _mp_host:
+		return
+	MultiplayerManager.send_relay({
+		"type": "dispatch",
+		"source_id": source_id,
+		"target_id": target_id,
+		"owner_type": owner_type,
+		"count": count,
+	})
+
+func _on_mp_network_message(payload: Dictionary) -> void:
+	if not _mp_active:
+		return
+	var kind := str(payload.get("type", ""))
+	if _mp_host:
+		if kind == "cmd_dispatch" and not _game_over:
+			_mp_handle_remote_dispatch(payload)
+		return
+	match kind:
+		"snapshot":
+			if not _game_over:
+				_mp_apply_snapshot(payload)
+		"dispatch":
+			if not _game_over:
+				_mp_apply_remote_dispatch_visual(payload)
+		"game_over":
+			if not _game_over:
+				_mp_finish(int(payload.get("winner", TowerData.Owner.PLAYER)), str(payload.get("reason", "elimination")))
+		"rematch_start":
+			_mp_reload_scene()
+
+func _mp_handle_remote_dispatch(payload: Dictionary) -> void:
+	var source_id := int(payload.get("source_id", -1))
+	var target_id := int(payload.get("target_id", -1))
+	var source = _tower_manager.get_tower(source_id)
+	if source == null or source.owner_type != _mp_remote_owner:
+		return
+	if target_id == source_id:
+		return
+	_tower_manager.request_dispatch(source_id, target_id)
+
+func _mp_apply_remote_dispatch_visual(payload: Dictionary) -> void:
+	var count := int(payload.get("count", 0))
+	if count <= 0:
+		return
+	_army_manager.queue_visual_dispatch(
+		int(payload.get("source_id", -1)),
+		int(payload.get("target_id", -1)),
+		int(payload.get("owner_type", 0)),
+		count
+	)
+
+func _mp_apply_snapshot(payload: Dictionary) -> void:
+	if _game_over:
+		return
+	var towers_value: Variant = payload.get("towers", [])
+	if typeof(towers_value) != TYPE_ARRAY:
+		return
+	for entry in towers_value:
+		if typeof(entry) != TYPE_DICTIONARY:
+			continue
+		var tower = _tower_manager.get_tower(int(entry.get("id", -1)))
+		if tower == null:
+			continue
+		var new_owner := int(entry.get("owner", tower.owner_type))
+		if tower.owner_type != new_owner:
+			var previous_owner: int = int(tower.owner_type)
+			tower.owner_type = new_owner
+			_known_owners[tower.id] = new_owner
+			_territory.apply_owner(tower.id, new_owner)
+			var owner_view = _tower_views.get(tower.id, null)
+			if owner_view != null:
+				owner_view.update_ownership(new_owner, true)
+			if not _game_over:
+				if new_owner == _mp_local_owner:
+					AudioManager.play_sfx(&"capture")
+					_capture_sound_frame = Engine.get_process_frames()
+				elif previous_owner == _mp_local_owner:
+					AudioManager.play_sfx(&"tower_lost")
+					_capture_sound_frame = Engine.get_process_frames()
+		var new_soldiers := int(entry.get("soldiers", tower.soldier_count))
+		if tower.soldier_count != new_soldiers:
+			tower.soldier_count = new_soldiers
+			var count_view = _tower_views.get(tower.id, null)
+			if count_view != null:
+				count_view.update_soldier_count(new_soldiers)
+	if _crown_mode:
+		_crown_hold_time = float(payload.get("crown_time", 0.0))
+		_update_crown_hud()
+	_update_hud()
+
+func _mp_reload_scene() -> void:
+	if not _mp_active:
+		return
+	get_tree().reload_current_scene()
+
+# --- Crown Hunt -----------------------------------------------------------
+
+func _setup_crown_hunt() -> void:
+	if not _crown_mode:
+		set_process(_mp_active and _mp_host)
+		return
+	var crown = _tower_manager.get_tower(int(_layout.get("crown_tower_id")))
+	if crown == null:
+		push_error("Level: Crown Hunt layout has no valid crown tower")
+		_crown_mode = false
+		set_process(_mp_active and _mp_host)
+		return
+	_crown_tower_id = crown.id
+	_crown_hold_seconds = maxf(1.0, float(_layout.get("crown_hold_seconds")))
+	_crown_hold_time = 0.0
+	_crown_hud_accum = 0.0
+	_crown_single_holder = crown.owner_type
+	_mp_crown_last_owner = crown.owner_type
+	for ai in _ais:
+		ai.priority_tower_id = _crown_tower_id
+	_hud.show_crown_hunt(_crown_hold_seconds)
+	for tower_id in _tower_views:
+		if int(tower_id) == _crown_tower_id:
+			var view = _tower_views[tower_id]
+			if view != null and view.has_method("set_crown"):
+				view.set_crown(true)
+	_update_crown_hud()
+	set_process(_mp_host if _mp_active else true)
+
+func _process(delta: float) -> void:
+	if _mp_active:
+		if _game_over or not _mp_host:
+			return
+		_mp_host_process(delta)
+		return
+	if not _crown_mode or _game_over:
+		return
+	var crown = _tower_manager.get_tower(_crown_tower_id)
+	if crown == null:
+		return
+	var owner_type: int = crown.owner_type
+	var player_holds: bool = owner_type == TowerData.Owner.PLAYER
+	var enemy_holds: bool = owner_type == TowerData.Owner.ENEMY or owner_type == TowerData.Owner.ENEMY2
+	if player_holds or enemy_holds:
+		# Either side can win by holding the crown; a change of holder resets
+		# the shared countdown.
+		if owner_type != _crown_single_holder:
+			_crown_hold_time = 0.0
+			_crown_single_holder = owner_type
+		_crown_hold_time = minf(_crown_hold_time + delta, _crown_hold_seconds)
+	else:
+		_crown_hold_time = 0.0
+		_crown_single_holder = TowerData.Owner.NEUTRAL
+	_crown_hud_accum += delta
+	if _crown_hud_accum >= 0.1 or _crown_hold_time >= _crown_hold_seconds:
+		_crown_hud_accum = 0.0
+		_update_crown_hud()
+	if _crown_hold_time >= _crown_hold_seconds:
+		if _crown_single_holder == TowerData.Owner.PLAYER:
+			_show_result(true)
+		else:
+			_show_result(false, "The enemy held the Crown Tower for %d seconds. The crown is lost." % int(round(_crown_hold_seconds)))
+
+func _mp_host_process(delta: float) -> void:
+	if _crown_mode:
+		var crown = _tower_manager.get_tower(_crown_tower_id)
+		var owner_type: int = crown.owner_type if crown != null else TowerData.Owner.NEUTRAL
+		if owner_type == TowerData.Owner.PLAYER or owner_type == TowerData.Owner.ENEMY:
+			if _mp_crown_last_owner != owner_type:
+				_crown_hold_time = 0.0
+				_mp_crown_last_owner = owner_type
+			_crown_hold_time = minf(_crown_hold_time + delta, _crown_hold_seconds)
+			_crown_hud_accum += delta
+			if _crown_hud_accum >= 0.1 or _crown_hold_time >= _crown_hold_seconds:
+				_crown_hud_accum = 0.0
+				_update_crown_hud()
+			if _crown_hold_time >= _crown_hold_seconds:
+				_mp_finish(owner_type, "crown")
+				return
+		else:
+			_crown_hold_time = 0.0
+			_mp_crown_last_owner = TowerData.Owner.NEUTRAL
+			_crown_hud_accum += delta
+			if _crown_hud_accum >= 0.1:
+				_crown_hud_accum = 0.0
+				_update_crown_hud()
+	_mp_snapshot_accum += delta
+	if _mp_snapshot_accum >= MP_SNAPSHOT_INTERVAL:
+		_mp_snapshot_accum = 0.0
+		_send_mp_snapshot()
+
+func _send_mp_snapshot() -> void:
+	if not _mp_active or not _mp_host:
+		return
+	var tower_data: Array = []
+	for tower in _tower_manager.get_towers():
+		tower_data.append({
+			"id": tower.id,
+			"owner": tower.owner_type,
+			"soldiers": tower.soldier_count,
+		})
+	MultiplayerManager.send_relay({
+		"type": "snapshot",
+		"towers": tower_data,
+		"crown_time": _crown_hold_time,
+	})
+
+func _update_crown_hud() -> void:
+	if not _crown_mode:
+		return
+	var crown = _tower_manager.get_tower(_crown_tower_id)
+	var owner_type: int = TowerData.Owner.NEUTRAL
+	if crown != null:
+		owner_type = crown.owner_type
+	var status := "Crown is neutral"
+	var color := Color(1.0, 0.9, 0.65)
+	if _mp_active:
+		if owner_type == _mp_local_owner:
+			status = "You hold the crown"
+			color = Color(0.62, 0.88, 1.0)
+		elif owner_type == _mp_remote_owner:
+			status = "Opponent holds the crown"
+			color = Color(1.0, 0.55, 0.45)
+	else:
+		if owner_type == TowerData.Owner.PLAYER:
+			status = "You hold the crown"
+			color = Color(0.62, 0.88, 1.0)
+		elif owner_type == TowerData.Owner.ENEMY or owner_type == TowerData.Owner.ENEMY2:
+			status = "Enemy holds the crown"
+			color = Color(1.0, 0.55, 0.45)
+	_hud.set_crown_state(status, _crown_hold_time, _crown_hold_seconds, color)
 
 func _check_game_over() -> void:
 	if _game_over:
+		return
+	if _mp_active:
+		if _mp_host:
+			_mp_check_host_game_over()
+		return
+	if _crown_mode:
+		if _tower_manager.get_owned_tower_count(TowerData.Owner.PLAYER) == 0:
+			_show_result(false)
 		return
 	var total: int = _tower_manager.get_tower_count()
 	if _tower_manager.get_owned_tower_count(TowerData.Owner.PLAYER) == total:
@@ -370,7 +822,7 @@ func _check_game_over() -> void:
 	elif _multi_enemy and _tower_manager.get_owned_tower_count(TowerData.Owner.PLAYER) == 0:
 		_show_result(false)
 
-func _show_result(victory: bool) -> void:
+func _show_result(victory: bool, crown_defeat_reason: String = "") -> void:
 	_game_over = true
 	# Music fades out under the result jingle; Retry restarts the gameplay
 	# track and Continue/Back return to the menu track.
@@ -378,6 +830,23 @@ func _show_result(victory: bool) -> void:
 	AudioManager.play_sfx(&"victory" if victory else &"defeat")
 	_drag_source = -1
 	_drag_target = -1
+	if _crown_mode:
+		if victory:
+			var crown_result: Dictionary = CampaignManager.record_crown_victory(_level_id, _difficulty)
+			var crown_title := "Crown %d" % _level_id
+			var crown_level = CampaignManager.get_crown_level(_level_id)
+			if crown_level != null:
+				crown_title = crown_level.get_title()
+			var crown_message := "You held the Crown Tower for %d seconds." % int(round(_crown_hold_seconds))
+			if not bool(crown_result.get("first_clear", true)):
+				crown_message += "\nCrown secured again."
+			_result_screen.show_crown_result(true, crown_title, crown_message)
+		else:
+			var defeat_message := crown_defeat_reason
+			if defeat_message.is_empty():
+				defeat_message = "You lost all of your towers. The crown slipped away."
+			_result_screen.show_crown_result(false, "", defeat_message)
+		return
 	if victory:
 		# The only place a victory is recorded: marks just this level and the
 		# difficulty of this run, awards its medal, pays its reward once and
@@ -416,10 +885,152 @@ func _pulse_tower_highlight(tower_id: int) -> void:
 	if tower_id != _drag_source and tower_id != _drag_target:
 		view.set_highlight(false)
 
+# --- Rewarded ads (Tapsell Mediation, one per stage attempt) -------------
+
+func _setup_rewarded_ads() -> void:
+	_ad_attempt_id = "%s-%s-%d" % [str(_level_id), str(Time.get_ticks_msec()), randi()]
+	_ad_reward_applied = false
+	if not has_node("/root/RewardedAdsManager"):
+		_hud.set_ad_button_state("Watch Video — +10 Soldiers to Every Owned Tower", true, false)
+		return
+	RewardedAdsManager.begin_stage_attempt(_ad_attempt_id)
+	_connect_rewarded_ads_signals()
+	_refresh_ad_button()
+	if not RewardedAdsManager.has_claimed_reward_this_attempt():
+		RewardedAdsManager.load_rewarded_ad("level_bonus")
+
+func _connect_rewarded_ads_signals() -> void:
+	_connect_ads_signal("initialization_completed", Callable(self, "_on_ads_initialization_completed"))
+	_connect_ads_signal("ad_loaded", Callable(self, "_on_ad_loaded"))
+	_connect_ads_signal("ad_load_failed", Callable(self, "_on_ad_load_failed"))
+	_connect_ads_signal("ad_opened", Callable(self, "_on_ad_opened"))
+	_connect_ads_signal("ad_closed", Callable(self, "_on_ad_closed"))
+	_connect_ads_signal("reward_earned", Callable(self, "_on_reward_earned"))
+	_connect_ads_signal("ad_show_failed", Callable(self, "_on_ad_show_failed"))
+
+func _connect_ads_signal(signal_name: String, callable: Callable) -> void:
+	if not RewardedAdsManager.has_signal(signal_name):
+		return
+	if not RewardedAdsManager.is_connected(signal_name, callable):
+		RewardedAdsManager.connect(signal_name, callable)
+
+func _disconnect_rewarded_ads_signals() -> void:
+	_disconnect_ads_signal("initialization_completed", Callable(self, "_on_ads_initialization_completed"))
+	_disconnect_ads_signal("ad_loaded", Callable(self, "_on_ad_loaded"))
+	_disconnect_ads_signal("ad_load_failed", Callable(self, "_on_ad_load_failed"))
+	_disconnect_ads_signal("ad_opened", Callable(self, "_on_ad_opened"))
+	_disconnect_ads_signal("ad_closed", Callable(self, "_on_ad_closed"))
+	_disconnect_ads_signal("reward_earned", Callable(self, "_on_reward_earned"))
+	_disconnect_ads_signal("ad_show_failed", Callable(self, "_on_ad_show_failed"))
+
+func _disconnect_ads_signal(signal_name: String, callable: Callable) -> void:
+	if RewardedAdsManager.has_signal(signal_name) and RewardedAdsManager.is_connected(signal_name, callable):
+		RewardedAdsManager.disconnect(signal_name, callable)
+
+func _refresh_ad_button() -> void:
+	if _ad_reward_applied or RewardedAdsManager.has_claimed_reward_this_attempt():
+		_hud.set_ad_button_state("Reward claimed", true, false)
+		return
+	_hud.set_ad_button_state("Watch Video — +10 Soldiers to Every Owned Tower", false, true)
+
+func _is_active_combat() -> bool:
+	# "Active combat" means soldiers are currently moving/being dispatched.
+	return _army_manager.get_active_soldier_count() > 0 or _army_manager.get_queued_soldier_count() > 0
+
+func _on_ad_reward_pressed() -> void:
+	if _mp_active or _game_over or _ad_reward_applied:
+		return
+	if not RewardedAdsManager.can_claim_reward_this_attempt():
+		_hud.show_ad_notice("Ad reward already used for this attempt.", true)
+		_refresh_ad_button()
+		return
+	if _is_active_combat():
+		_hud.show_ad_notice("Wait for active combat to finish before watching.", true)
+		return
+	if not RewardedAdsManager.is_ad_ready("level_bonus"):
+		_hud.show_ad_notice("Ad is not ready yet. Please try again.", true)
+		RewardedAdsManager.load_rewarded_ad("level_bonus")
+		return
+	_hud.set_ad_button_state("Loading ad...", true, true)
+	RewardedAdsManager.show_rewarded_ad("level_bonus")
+
+func _on_ads_initialization_completed(success: bool, message: String) -> void:
+	if success:
+		return
+	if _ad_reward_applied or _game_over:
+		return
+	var text := "Ad unavailable. Please try again later."
+	if OS.is_debug_build() and not message.is_empty():
+		text = "Ad error: %s" % message
+	_hud.show_ad_notice(text, true)
+
+func _on_ad_loaded(_placement: String) -> void:
+	if not _ad_reward_applied and not _game_over:
+		_refresh_ad_button()
+
+func _on_ad_load_failed(_placement: String, message: String) -> void:
+	if not _ad_reward_applied and not _game_over:
+		_refresh_ad_button()
+		if OS.is_debug_build() and not message.is_empty():
+			_hud.show_ad_notice("Ad error: %s" % message, true)
+
+func _on_ad_opened(_placement: String) -> void:
+	# Ad is showing; keep button disabled to prevent double taps.
+	_hud.set_ad_button_state("Ad playing...", true, true)
+
+func _on_ad_closed(_placement: String) -> void:
+	if _ad_reward_applied or RewardedAdsManager.has_claimed_reward_this_attempt():
+		_hud.set_ad_button_state("Reward claimed", true, false)
+		return
+	_refresh_ad_button()
+	# No reward on close-only. Preload for no-op is pointless because one-per-attempt.
+
+func _on_ad_show_failed(_placement: String, message: String) -> void:
+	if _ad_reward_applied or RewardedAdsManager.has_claimed_reward_this_attempt():
+		_refresh_ad_button()
+		return
+	var text := "Ad unavailable. Please try again later."
+	if OS.is_debug_build() and not message.is_empty():
+		text = "Ad error: %s" % message
+	_hud.show_ad_notice(text, true)
+	_refresh_ad_button()
+	RewardedAdsManager.load_rewarded_ad("level_bonus")
+
+func _on_reward_earned(_placement: String) -> void:
+	# Grant ONLY on verified rewarded callback (RewardedAdsManager emits this
+	# only after provider reward). Local guard prevents duplicate application.
+	if _mp_active or _ad_reward_applied:
+		return
+	if _game_over:
+		return
+	_ad_reward_applied = true
+	var affected: int = _tower_manager.add_soldiers_to_owner(TowerData.Owner.PLAYER, 10)
+	_update_hud()
+	_hud.show_ad_notice("+10 soldiers added to %d player towers." % affected, false)
+	_hud.set_ad_button_state("Reward claimed", true, false)
+	# One successful ad per attempt: do not load/show again.
+
+func _exit_tree() -> void:
+	if _mp_active:
+		_mp_disconnect_hooks()
+	_disconnect_rewarded_ads_signals()
+
 # --- UI buttons ----------------------------------------------------------
 
 func _on_back_pressed() -> void:
+	if _mp_active:
+		_mp_peer_gone_handled = true
+		MultiplayerManager.leave_match()
+		get_tree().change_scene_to_file("res://scenes/menus/main_menu.tscn")
+		return
+	if _crown_mode:
+		CampaignManager.request_open_crown_panel()
 	get_tree().change_scene_to_file("res://scenes/menus/campaign_select.tscn")
 
 func _on_retry_pressed() -> void:
+	if _mp_active:
+		if _mp_host:
+			MultiplayerManager.send_relay({"type": "rematch_start"})
+			get_tree().reload_current_scene()
+		return
 	get_tree().reload_current_scene()

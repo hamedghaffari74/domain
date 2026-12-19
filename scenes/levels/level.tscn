@@ -31,8 +31,7 @@ environment = SubResource("Environment_main")
 rotation_degrees = Vector3(-52, -28, 0)
 light_energy = 1.25
 light_color = Color(1, 0.96, 0.88, 1)
-shadow_enabled = true
-directional_shadow_max_distance = 90.0
+shadow_enabled = false
 
 [node name="MapBoard" type="Node3D" parent="."]
 script = ExtResource("2")

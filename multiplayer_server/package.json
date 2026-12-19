@@ -1,0 +1,13 @@
+{
+  "name": "domain-multiplayer-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Lightweight room/matchmaking relay server for Domain 2-player mode",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.3"
+  }
+}

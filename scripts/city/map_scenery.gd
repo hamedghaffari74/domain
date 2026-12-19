@@ -6,6 +6,10 @@ extends Node3D
 ## All meshes/materials are built once in _ready() and shared by every
 ## instance, and placement uses a seeded RNG, so cost stays flat per level
 ## no matter how many levels the campaign grows to.
+##
+## Performance: every tree/rock part is batched into a MultiMeshInstance3D
+## per (mesh, material), so hundreds of scenery pieces cost a handful of
+## draw calls instead of hundreds of separate MeshInstance3D nodes.
 
 const TowerData := preload("res://scripts/towers/tower_data.gd")
 
@@ -29,30 +33,31 @@ var _trunk_material: StandardMaterial3D
 var _leaf_materials: Array = []
 var _rock_material: StandardMaterial3D
 var _count := 0
+var _batches: Dictionary = {}
 
 func _ready() -> void:
 	_tree_mesh = CylinderMesh.new()
 	_tree_mesh.top_radius = 0.07
 	_tree_mesh.bottom_radius = 0.12
 	_tree_mesh.height = 0.5
-	_tree_mesh.radial_segments = 6
+	_tree_mesh.radial_segments = 5
 
 	_crown_mesh_a = CylinderMesh.new()
 	_crown_mesh_a.top_radius = 0.02
 	_crown_mesh_a.bottom_radius = 0.36
 	_crown_mesh_a.height = 0.85
-	_crown_mesh_a.radial_segments = 7
+	_crown_mesh_a.radial_segments = 6
 
 	_crown_mesh_b = SphereMesh.new()
 	_crown_mesh_b.radius = 0.24
 	_crown_mesh_b.height = 0.42
-	_crown_mesh_b.radial_segments = 7
-	_crown_mesh_b.rings = 4
+	_crown_mesh_b.radial_segments = 6
+	_crown_mesh_b.rings = 3
 
 	_rock_mesh = SphereMesh.new()
 	_rock_mesh.radius = 0.2
 	_rock_mesh.height = 0.26
-	_rock_mesh.radial_segments = 6
+	_rock_mesh.radial_segments = 5
 	_rock_mesh.rings = 3
 
 	var leaf_materials := [LEAF_DARK, LEAF_LIGHT, LEAF_AUTUMN]
@@ -72,6 +77,7 @@ func configure(p_half_extents: Vector2, p_seed: int, p_max_items: int) -> void:
 func build(territory, towers: Array = []) -> void:
 	for child in get_children():
 		child.queue_free()
+	_batches.clear()
 	_count = 0
 	var rng := RandomNumberGenerator.new()
 	rng.seed = scenery_seed
@@ -93,38 +99,53 @@ func build(territory, towers: Array = []) -> void:
 		else:
 			_add_rock(point, rng, scale_factor)
 		_count += 1
+	_flush_batches()
+
+func _flush_batches() -> void:
+	for key in _batches.keys():
+		var entry: Dictionary = _batches[key]
+		var xforms: Array = entry["xforms"]
+		if xforms.is_empty():
+			continue
+		var multimesh := MultiMesh.new()
+		multimesh.transform_format = MultiMesh.TRANSFORM_3D
+		multimesh.use_colors = false
+		multimesh.use_custom_data = false
+		multimesh.mesh = entry["mesh"]
+		multimesh.instance_count = xforms.size()
+		for i in xforms.size():
+			multimesh.set_instance_transform(i, xforms[i] as Transform3D)
+		var instance := MultiMeshInstance3D.new()
+		instance.name = "Scenery_%s" % str(key)
+		instance.multimesh = multimesh
+		instance.material_override = entry["material"]
+		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(instance)
+
+func _record_part(key: String, mesh: Mesh, material: Material, xform: Transform3D) -> void:
+	if not _batches.has(key):
+		_batches[key] = {"mesh": mesh, "material": material, "xforms": []}
+	(_batches[key] as Dictionary)["xforms"].append(xform)
 
 func _add_tree(point: Vector2, rng: RandomNumberGenerator, scale_factor: float) -> void:
-	var root := Node3D.new()
-	root.position = Vector3(point.x, 0.0, point.y)
-	root.scale = Vector3.ONE * scale_factor
-	root.rotation.y = rng.randf_range(0.0, TAU)
-	add_child(root)
-	var trunk := MeshInstance3D.new()
-	trunk.mesh = _tree_mesh
-	trunk.material_override = _trunk_material
-	trunk.position.y = 0.25
-	root.add_child(trunk)
-	var crown := MeshInstance3D.new()
-	crown.mesh = _crown_mesh_a
-	crown.material_override = _leaf_materials[rng.randi_range(0, _leaf_materials.size() - 1)]
-	crown.position.y = 0.85
-	root.add_child(crown)
+	var rotation_y := rng.randf_range(0.0, TAU)
+	var root_basis := Basis(Vector3.UP, rotation_y) * Basis.IDENTITY.scaled(Vector3.ONE * scale_factor)
+	var root := Transform3D(root_basis, Vector3(point.x, 0.0, point.y))
+	_record_part("trunk", _tree_mesh, _trunk_material, root * Transform3D(Basis.IDENTITY, Vector3(0.0, 0.25, 0.0)))
+	var leaf_index := rng.randi_range(0, _leaf_materials.size() - 1)
+	_record_part("crown_a_%d" % leaf_index, _crown_mesh_a, _leaf_materials[leaf_index], root * Transform3D(Basis.IDENTITY, Vector3(0.0, 0.85, 0.0)))
 	if rng.randf() < 0.5:
-		var crown_b := MeshInstance3D.new()
-		crown_b.mesh = _crown_mesh_b
-		crown_b.material_override = _leaf_materials[rng.randi_range(0, _leaf_materials.size() - 1)]
-		crown_b.position = Vector3(rng.randf_range(-0.25, 0.25), 0.45, rng.randf_range(-0.25, 0.25))
-		root.add_child(crown_b)
+		var leaf_b_index := rng.randi_range(0, _leaf_materials.size() - 1)
+		var offset := Vector3(rng.randf_range(-0.25, 0.25), 0.45, rng.randf_range(-0.25, 0.25))
+		_record_part("crown_b_%d" % leaf_b_index, _crown_mesh_b, _leaf_materials[leaf_b_index], root * Transform3D(Basis.IDENTITY, offset))
 
 func _add_rock(point: Vector2, rng: RandomNumberGenerator, scale_factor: float) -> void:
-	var rock := MeshInstance3D.new()
-	rock.mesh = _rock_mesh
-	rock.material_override = _rock_material
-	rock.position = Vector3(point.x, 0.12 * scale_factor, point.y)
-	rock.scale = Vector3(scale_factor * rng.randf_range(0.8, 1.6), scale_factor * rng.randf_range(0.6, 1.2), scale_factor * rng.randf_range(0.8, 1.4))
-	rock.rotation.y = rng.randf_range(0.0, TAU)
-	add_child(rock)
+	var sx := scale_factor * rng.randf_range(0.8, 1.6)
+	var sy := scale_factor * rng.randf_range(0.6, 1.2)
+	var sz := scale_factor * rng.randf_range(0.8, 1.4)
+	var rotation_y := rng.randf_range(0.0, TAU)
+	var basis := Basis(Vector3.UP, rotation_y) * Basis.IDENTITY.scaled(Vector3(sx, sy, sz))
+	_record_part("rock", _rock_mesh, _rock_material, Transform3D(basis, Vector3(point.x, 0.12 * scale_factor, point.y)))
 
 func _make_material(color: Color) -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()

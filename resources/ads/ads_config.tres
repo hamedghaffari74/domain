@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="AdsConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/ads/ads_config.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+tapsell_app_key = ""
+rewarded_zone_id = ""
+enabled = true
+use_mock_in_editor = true
+mock_load_delay_sec = 0.6
+mock_show_delay_sec = 1.0
+mock_reward_success = true

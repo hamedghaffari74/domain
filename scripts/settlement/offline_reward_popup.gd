@@ -31,7 +31,7 @@ var _tween: Tween
 var _collected := false
 
 func _ready() -> void:
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_amount = SettlementManager.get_pending_reward()
 	_seconds = SettlementManager.get_pending_seconds()
 	if _amount <= 0:
@@ -46,11 +46,11 @@ func get_amount() -> int:
 func _build() -> void:
 	var dim := ColorRect.new()
 	dim.color = Color(0.06, 0.08, 0.04, 0.62)
-	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	dim.mouse_filter = Control.MOUSE_FILTER_STOP
 	add_child(dim)
 	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(center)
 	_card = PanelContainer.new()

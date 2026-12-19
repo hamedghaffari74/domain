@@ -24,6 +24,9 @@ extends Resource
 ## Values <= 0 (or missing) use the central RewardConfig.
 @export var reward_coins: PackedInt32Array = PackedInt32Array()
 @export var reward_gems: PackedInt32Array = PackedInt32Array()
+## Crown Hunt mode: capture and hold the Crown Tower for crown_hold_seconds.
+@export var is_crown_hunt: bool = false
+@export var crown_hold_seconds: float = 0.0
 
 func is_playable() -> bool:
 	return not scene_path.is_empty()

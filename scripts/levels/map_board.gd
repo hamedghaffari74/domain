@@ -44,6 +44,7 @@ func _add(node_name: String, mesh: Mesh, material: Material, at: Vector3) -> voi
 	instance.mesh = mesh
 	instance.material_override = material
 	instance.position = at
+	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(instance)
 
 func _material(color: Color, roughness: float) -> StandardMaterial3D:

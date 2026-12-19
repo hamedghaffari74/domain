@@ -37,11 +37,13 @@ var _card: PanelContainer
 var _center: CenterContainer
 var _title: Label
 var _subtitle: Label
+var _scroll: ScrollContainer
 var _body: VBoxContainer
 var _tween: Tween
+var _last_scroll_msec: int = -10000
 
 func _ready() -> void:
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	visible = false
 	_build_shell()
 
@@ -51,11 +53,11 @@ func is_open() -> bool:
 func _build_shell() -> void:
 	_dim = ColorRect.new()
 	_dim.color = Color(0.08, 0.1, 0.05, 0.55)
-	_dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_dim.gui_input.connect(_on_dim_input)
 	add_child(_dim)
 	_center = CenterContainer.new()
-	_center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_center)
 	_card = PanelContainer.new()
@@ -84,9 +86,19 @@ func _build_shell() -> void:
 	close.set_meta(&"ui_sound", &"")
 	close.pressed.connect(close_panel)
 	head.add_child(close)
+	_scroll = ScrollContainer.new()
+	_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.mouse_filter = Control.MOUSE_FILTER_STOP
+	_scroll.get_v_scroll_bar().value_changed.connect(_on_scroll_value_changed)
+	column.add_child(_scroll)
 	_body = VBoxContainer.new()
+	_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_body.mouse_filter = Control.MOUSE_FILTER_PASS
 	_body.add_theme_constant_override("separation", 8)
-	column.add_child(_body)
+	_body.minimum_size_changed.connect(_fit_scroll_height)
+	_scroll.add_child(_body)
 
 func _label(parent: Control, font_size: int, color: Color) -> Label:
 	var label := Label.new()
@@ -124,6 +136,10 @@ func _open(mode: int, plot_id: int, village_id: String) -> void:
 			_title.text = "Unlock %s" % str(plot.get("name", "this plot"))
 			_subtitle.text = "EXPAND THE VILLAGE"
 	_fill_body(plot)
+	_scroll.scroll_vertical = 0
+	_last_scroll_msec = -10000
+	UiArt.allow_touch_scroll(_body)
+	_fit_scroll_height.call_deferred()
 	visible = true
 	_animate(true)
 
@@ -145,6 +161,22 @@ func refresh() -> void:
 		close_panel()
 		return
 	_fill_body(plot)
+	UiArt.allow_touch_scroll(_body)
+	_fit_scroll_height.call_deferred()
+
+func _fit_scroll_height() -> void:
+	if not visible or _scroll == null or _body == null:
+		return
+	var vp: Vector2 = get_viewport_rect().size
+	var content_h: float = _body.get_combined_minimum_size().y
+	var max_h: float = maxf(140.0, vp.y - 210.0)
+	_scroll.custom_minimum_size = Vector2(0.0, clampf(content_h, 0.0, max_h))
+
+func _on_scroll_value_changed(_value: float) -> void:
+	_last_scroll_msec = Time.get_ticks_msec()
+
+func _was_recently_scrolled() -> bool:
+	return Time.get_ticks_msec() - _last_scroll_msec < 220
 
 func close_panel() -> void:
 	if not visible:
@@ -341,12 +373,18 @@ func _fill_unlock(plot: Dictionary) -> void:
 # --- Actions ---------------------------------------------------------------
 
 func _on_build_pressed(building_id: String) -> void:
+	if _was_recently_scrolled():
+		return
 	build_requested.emit(_plot_id, building_id)
 
 func _on_upgrade_pressed() -> void:
+	if _was_recently_scrolled():
+		return
 	upgrade_requested.emit(_plot_id)
 
 func _on_unlock_pressed() -> void:
+	if _was_recently_scrolled():
+		return
 	unlock_requested.emit(_plot_id)
 
 func _on_dim_input(event: InputEvent) -> void:

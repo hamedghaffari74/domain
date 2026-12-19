@@ -11,12 +11,14 @@ const SettingsPanelScript := preload("res://scripts/ui/settings_panel.gd")
 const OfflineRewardPopup := preload("res://scripts/settlement/offline_reward_popup.gd")
 const UiArt := preload("res://scripts/ui/ui_art.gd")
 const CAMPAIGN_SCENE := "res://scenes/menus/campaign_select.tscn"
+const MULTIPLAYER_SCENE := "res://scenes/menus/multiplayer_lobby.tscn"
 const GOLD := Color(0.95, 0.78, 0.42)
 const CREAM := Color(0.95, 0.92, 0.85)
 const HOVER_TEXT := Color(1.0, 0.94, 0.78)
 
 @onready var _column: VBoxContainer = %Column
 @onready var _play_button: Button = %PlayButton
+@onready var _multiplayer_button: Button = %MultiplayerButton
 @onready var _settings_button: Button = %SettingsButton
 @onready var _exit_button: Button = %ExitButton
 @onready var _settings_panel: SettingsPanelScript = %SettingsPanel
@@ -27,15 +29,17 @@ var _leaving := false
 var _fade_tween: Tween
 
 func _ready() -> void:
-	_buttons = [_play_button, _settings_button, _exit_button]
+	_buttons = [_play_button, _multiplayer_button, _settings_button, _exit_button]
 	for button in _buttons:
 		_style_menu_button(button, button == _play_button)
 	_play_button.pressed.connect(_on_play_pressed)
+	_multiplayer_button.pressed.connect(_on_multiplayer_pressed)
 	_settings_button.pressed.connect(_on_settings_pressed)
 	_exit_button.pressed.connect(_on_exit_pressed)
-	# The settings overlay plays its own open sound; Play and Exit confirm.
+	# The settings overlay plays its own open sound; Play, Two Players and Exit confirm.
 	_settings_button.set_meta(&"ui_sound", &"")
 	_play_button.set_meta(&"ui_sound", &"confirm")
+	_multiplayer_button.set_meta(&"ui_sound", &"confirm")
 	_exit_button.set_meta(&"ui_sound", &"back")
 	_settings_panel.closed.connect(_on_settings_closed)
 	AudioManager.play_music(&"menu")
@@ -116,6 +120,12 @@ func _on_play_pressed() -> void:
 		return
 	_leaving = true
 	_fade_to(CAMPAIGN_SCENE)
+
+func _on_multiplayer_pressed() -> void:
+	if _leaving:
+		return
+	_leaving = true
+	_fade_to(MULTIPLAYER_SCENE)
 
 func _on_exit_pressed() -> void:
 	if _leaving:

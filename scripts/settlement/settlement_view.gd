@@ -23,7 +23,11 @@ var top_inset := 0.0
 var village_id := Config.DEFAULT_VILLAGE
 var hover_plot := -1
 
+## 30 fps redraw is plenty for the village animation (windmill, water, smoke)
+## and cuts vector drawing cost roughly in half on weak phones.
+const REDRAW_INTERVAL := 1.0 / 30.0
 var _time := 0.0
+var _redraw_accum := 0.0
 var _plot_defs: Array[Dictionary] = []
 var _decor: Array[Dictionary] = []
 var _grass_patches: Array[Dictionary] = []
@@ -53,11 +57,13 @@ func refresh() -> void:
 	queue_redraw()
 
 func _process(delta: float) -> void:
+	if not is_visible_in_tree():
+		return
 	_time += delta
-	# The village is small and fully vector-drawn; redrawing once per frame is
-	# what keeps the windmill, wheat and water alive. Nothing is simulated or
-	# allocated per frame beyond the draw commands themselves.
-	queue_redraw()
+	_redraw_accum += delta
+	if _redraw_accum >= REDRAW_INTERVAL:
+		_redraw_accum = 0.0
+		queue_redraw()
 
 # --- Layout ----------------------------------------------------------------
 

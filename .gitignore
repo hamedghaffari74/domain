@@ -1,3 +1,16 @@
 # Godot 4+ specific ignores
 .godot/
 /android/
+
+# Local ad secrets (do not commit)
+resources/ads/ads_config.local.tres
+
+
+# Local Android build template / secrets / outputs
+android/
+build/
+build.rar
+export_presets.cfg
+android_plugins/
+tools/
+

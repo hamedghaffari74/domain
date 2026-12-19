@@ -13,7 +13,7 @@ config_version=5
 config/name="Domain"
 run/main_scene="res://scenes/menus/main_menu.tscn"
 config/features=PackedStringArray("4.7", "Mobile")
-config/icon="res://icon.svg"
+config/icon="res://icon.png"
 
 [autoload]
 
@@ -21,6 +21,8 @@ AudioManager="*res://scripts/audio/audio_manager.gd"
 GameSettings="*res://scripts/core/game_settings.gd"
 CampaignManager="*res://scripts/campaign/campaign_manager.gd"
 SettlementManager="*res://scripts/settlement/settlement_manager.gd"
+RewardedAdsManager="*res://scripts/ads/rewarded_ads_manager.gd"
+MultiplayerManager="*res://scripts/multiplayer/multiplayer_manager.gd"
 
 [display]
 
@@ -35,3 +37,5 @@ window/stretch/aspect="expand"
 
 rendering_device/driver.windows="d3d12"
 renderer/rendering_method="mobile"
+textures/vram_compression/import_etc2_astc=true
+scaling_3d/scale=0.85

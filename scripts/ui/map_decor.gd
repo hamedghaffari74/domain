@@ -40,11 +40,22 @@ static func draw_patch(ci: CanvasItem, patch: Dictionary, time: float) -> void:
 		ellipse(ci, p, rx * 0.75 + 6.0, ry * 0.75 + 5.0, Color(0.88, 0.8, 0.55))
 		ellipse(ci, p, rx * 0.75, ry * 0.75, Color(0.32, 0.62, 0.86))
 		ellipse(ci, p + Vector2(-rx * 0.15, -ry * 0.15), rx * 0.4, ry * 0.3, Color(0.5, 0.78, 0.95))
-		var ripple: float = fposmod(time * 0.5 + v, 1.0)
-		ci.draw_arc(p + Vector2(rx * 0.2, ry * 0.1), 6.0 + ripple * 14.0, 0.0, TAU, 20, Color(1, 1, 1, 0.5 * (1.0 - ripple)), 1.5, true)
+		if time >= 0.0:
+			draw_patch_ripple(ci, patch, time)
 	else:
 		var tint := Color(1.0, 1.0, 0.7, 0.12) if v > 0.5 else Color(0.1, 0.3, 0.05, 0.08)
 		ellipse(ci, p, rx, ry, tint)
+
+## Animated pond ripple only; the pond itself is baked with the static map.
+static func draw_patch_ripple(ci: CanvasItem, patch: Dictionary, time: float) -> void:
+	if str(patch["kind"]) != "pond":
+		return
+	var p: Vector2 = patch["pos"]
+	var rx: float = patch["rx"]
+	var ry: float = patch["ry"]
+	var v: float = patch["v"]
+	var ripple: float = fposmod(time * 0.5 + v, 1.0)
+	ci.draw_arc(p + Vector2(rx * 0.2, ry * 0.1), 6.0 + ripple * 14.0, 0.0, TAU, 20, Color(1, 1, 1, 0.5 * (1.0 - ripple)), 1.5, true)
 
 static func draw_decor(ci: CanvasItem, item: Dictionary, time: float) -> void:
 	var p: Vector2 = item["pos"]

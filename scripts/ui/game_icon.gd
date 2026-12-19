@@ -5,7 +5,7 @@ extends Control
 
 const UiArt := preload("res://scripts/ui/ui_art.gd")
 
-enum Kind { MEDAL, COIN, GEM, DIFFICULTY, LOCK, CHECK }
+enum Kind { MEDAL, COIN, GEM, DIFFICULTY, LOCK, CHECK, CROWN }
 
 ## One of Kind (stored as int so callers can pass Kind values directly).
 @export_enum("Medal", "Coin", "Gem", "Difficulty", "Lock", "Check") var kind: int = Kind.MEDAL
@@ -16,7 +16,9 @@ enum Kind { MEDAL, COIN, GEM, DIFFICULTY, LOCK, CHECK }
 ## Glow and sparkle animation.
 @export var animated: bool = false
 
+const REDRAW_INTERVAL := 1.0 / 20.0
 var _time := 0.0
+var _redraw_accum := 0.0
 
 func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -33,8 +35,13 @@ func setup(new_kind: int, new_tier: int = 0, is_earned: bool = true, is_animated
 	queue_redraw()
 
 func _process(delta: float) -> void:
+	if not is_visible_in_tree():
+		return
 	_time += delta
-	queue_redraw()
+	_redraw_accum += delta
+	if _redraw_accum >= REDRAW_INTERVAL:
+		_redraw_accum = 0.0
+		queue_redraw()
 
 func _draw() -> void:
 	var r: float = minf(size.x, size.y) * 0.5
@@ -53,3 +60,5 @@ func _draw() -> void:
 			UiArt.draw_lock(self, c, r * 0.8)
 		Kind.CHECK:
 			UiArt.draw_check(self, c, r * 0.85)
+		Kind.CROWN:
+			UiArt.draw_crown(self, c, r * 0.9, UiArt.COIN_COLOR, earned)

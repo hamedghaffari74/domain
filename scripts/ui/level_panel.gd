@@ -18,6 +18,7 @@ const TEXT_DARK := Color(0.3, 0.2, 0.1)
 
 var _level: LevelData
 var _difficulty := 1
+var _crown_mode := false
 var _dim: ColorRect
 var _card: PanelContainer
 var _title: Label
@@ -29,7 +30,7 @@ var _play: Button
 var _tween: Tween
 
 func _ready() -> void:
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	visible = false
 	_build()
 
@@ -39,11 +40,11 @@ func is_open() -> bool:
 func _build() -> void:
 	_dim = ColorRect.new()
 	_dim.color = Color(0.08, 0.1, 0.05, 0.55)
-	_dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_dim.gui_input.connect(_on_dim_input)
 	add_child(_dim)
 	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(center)
 	_card = PanelContainer.new()
@@ -126,17 +127,32 @@ func _hbox(parent: Control) -> HBoxContainer:
 	parent.add_child(h)
 	return h
 
-## Opens the panel for a level (must be unlocked and playable).
-func open(level: LevelData) -> void:
+## Opens the panel for a level (must be unlocked and playable). In crown_mode
+## every difficulty is open immediately, completion is tracked by Crown Hunt
+## and no campaign coins/gems/medals are shown.
+func open(level: LevelData, crown_mode: bool = false) -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_level = level
-	# Default to the last used difficulty if it is open here, otherwise the
-	# first open one (per-difficulty unlock rule).
-	_difficulty = CampaignManager.get_unlocked_difficulty(level.id, CampaignManager.get_difficulty())
-	if _difficulty < 0:
-		_difficulty = DifficultyPresets.Level.EASY
-	_subtitle.text = "LEVEL %d" % level.id
+	_crown_mode = crown_mode
+	if _crown_mode:
+		_difficulty = DifficultyPresets.clamp_level(CampaignManager.get_difficulty())
+	else:
+		# Default to the last used difficulty if it is open here, otherwise the
+		# first open one (per-difficulty unlock rule).
+		_difficulty = CampaignManager.get_unlocked_difficulty(level.id, CampaignManager.get_difficulty())
+		if _difficulty < 0:
+			_difficulty = DifficultyPresets.Level.EASY
+	_subtitle.text = ("CROWN %d" % level.id) if _crown_mode else ("LEVEL %d" % level.id)
 	_title.text = level.get_title()
-	_desc.text = level.description if not level.description.is_empty() else "Capture every tower to win."
+	var desc_text: String = level.description
+	if desc_text.is_empty():
+		desc_text = "Capture and hold the Crown Tower." if _crown_mode else "Capture every tower to win."
+	if _crown_mode:
+		var hold_seconds: float = level.crown_hold_seconds
+		if hold_seconds <= 0.0:
+			hold_seconds = 15.0
+		desc_text += "\nHold the Crown Tower for %d seconds to win." % int(round(hold_seconds))
+	_desc.text = desc_text
 	_preview.set_layout_path(level.layout_path)
 	for d in _cards.size():
 		_fill_card(_cards[d], d)
@@ -154,12 +170,14 @@ func close_panel() -> void:
 func _fill_card(btn: Button, d: int) -> void:
 	for child in btn.get_children():
 		child.queue_free()
-	var locked: bool = not CampaignManager.is_difficulty_unlocked(_level.id, d)
+	var locked: bool = (not _crown_mode) and (not CampaignManager.is_difficulty_unlocked(_level.id, d))
 	btn.disabled = locked
-	var done: bool = CampaignManager.is_difficulty_completed(_level.id, d)
-	var medal: bool = CampaignManager.has_medal(_level.id, d)
-	var claimed: bool = CampaignManager.is_reward_claimed(_level.id, d)
-	var reward: Dictionary = CampaignManager.get_reward(_level.id, d)
+	var done: bool
+	if _crown_mode:
+		done = CampaignManager.is_crown_level_completed(_level.id, d)
+	else:
+		done = CampaignManager.is_difficulty_completed(_level.id, d)
+	var medal: bool = (not _crown_mode) and CampaignManager.has_medal(_level.id, d)
 	var v := VBoxContainer.new()
 	v.set_anchors_preset(Control.PRESET_FULL_RECT)
 	v.offset_left = 6
@@ -176,10 +194,29 @@ func _fill_card(btn: Button, d: int) -> void:
 	var top := _hbox(v)
 	top.add_theme_constant_override("separation", 8)
 	_icon(top, GameIcon.Kind.DIFFICULTY, d, true, 36)
-	_icon(top, GameIcon.Kind.MEDAL, d, medal, 36, medal)
+	if _crown_mode:
+		_icon(top, GameIcon.Kind.CROWN, d, done, 36)
+	else:
+		_icon(top, GameIcon.Kind.MEDAL, d, medal, 36, medal)
 	var title_lbl := _label(v, 19, UiArt.difficulty_color(d).darkened(0.35))
 	title_lbl.text = DifficultyPresets.label_for(d)
 	title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	if _crown_mode:
+		var hold_lbl := _label(v, 15, TEXT_DARK)
+		hold_lbl.text = "Hold the crown"
+		hold_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		var status := _hbox(v)
+		if done:
+			_icon(status, GameIcon.Kind.CHECK, 0, true, 18)
+			_label(status, 14, Color(0.25, 0.55, 0.25)).text = "Cleared"
+		else:
+			_label(status, 14, Color(0.5, 0.45, 0.4)).text = "Not cleared"
+		var crown_lbl := _label(v, 13, UiArt.medal_color(d).darkened(0.4) if done else Color(0.55, 0.52, 0.5))
+		crown_lbl.text = "Crown secured" if done else "Crown unclaimed"
+		crown_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		return
+	var claimed: bool = CampaignManager.is_reward_claimed(_level.id, d)
+	var reward: Dictionary = CampaignManager.get_reward(_level.id, d)
 	var rewards := _hbox(v)
 	_icon(rewards, GameIcon.Kind.COIN, 0, true, 20)
 	_label(rewards, 16, TEXT_DARK).text = "+%d" % int(reward["coins"])
@@ -249,7 +286,12 @@ func _select(d: int) -> void:
 	t.tween_property(_cards[d], "scale", Vector2(1.04, 1.04), 0.12)
 
 func _on_play() -> void:
-	if _level != null and CampaignManager.is_difficulty_unlocked(_level.id, _difficulty):
+	if _level == null:
+		return
+	if _crown_mode:
+		play_requested.emit(_level.id, _difficulty)
+		return
+	if CampaignManager.is_difficulty_unlocked(_level.id, _difficulty):
 		play_requested.emit(_level.id, _difficulty)
 
 func _on_dim_input(event: InputEvent) -> void:

@@ -194,6 +194,7 @@ static func _add(parent: Node3D, mesh: Mesh, mat: Material, pos: Vector3, rot: V
 	mi.material_override = mat
 	mi.position = pos
 	mi.rotation = rot
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(mi)
 	return mi
 
@@ -223,8 +224,8 @@ static func _ball(radius: float) -> Mesh:
 		var mesh := SphereMesh.new()
 		mesh.radius = radius
 		mesh.height = radius * 2.0
-		mesh.radial_segments = 12
-		mesh.rings = 6
+		mesh.radial_segments = 8
+		mesh.rings = 4
 		_meshes[key] = mesh
 	return _meshes[key]
 
@@ -234,7 +235,7 @@ static func _torus(inner: float, outer: float) -> Mesh:
 		var mesh := TorusMesh.new()
 		mesh.inner_radius = inner
 		mesh.outer_radius = outer
-		mesh.rings = 24
-		mesh.ring_segments = 6
+		mesh.rings = 16
+		mesh.ring_segments = 4
 		_meshes[key] = mesh
 	return _meshes[key]

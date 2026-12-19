@@ -16,6 +16,10 @@ var _active := false
 
 func _ready() -> void:
 	visible = false
+	# Drawn through ArmyManager's shared MultiMesh batches (one draw call per
+	# owner) instead of one MeshInstance per soldier — much faster in big fights.
+	if _mesh != null:
+		_mesh.visible = false
 	set_process(false)
 
 func configure(p_owner_type: int, from_position: Vector3, to_position: Vector3, p_target_tower_id: int, p_speed: float, material: Material) -> void:

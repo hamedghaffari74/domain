@@ -4,7 +4,9 @@ extends Control
 
 const GOLD := Color(0.96, 0.78, 0.44)
 
+const REDRAW_INTERVAL := 1.0 / 20.0
 var _time := 0.0
+var _redraw_accum := 0.0
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -12,8 +14,13 @@ func _ready() -> void:
 	resized.connect(queue_redraw)
 
 func _process(delta: float) -> void:
+	if not is_visible_in_tree():
+		return
 	_time += delta
-	queue_redraw()
+	_redraw_accum += delta
+	if _redraw_accum >= REDRAW_INTERVAL:
+		_redraw_accum = 0.0
+		queue_redraw()
 
 func _draw() -> void:
 	var center := Vector2(size.x * 0.5, size.y * 0.5)

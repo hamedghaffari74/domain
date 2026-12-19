@@ -34,6 +34,8 @@ const ARRIVAL_CAPTURED := 3
 var _towers: Array = []
 var _walls: Array = []
 var _production_timer: Timer
+## Online guest disables local production; tower counts come from host snapshots.
+var production_enabled := true
 
 func _ready() -> void:
 	if config == null:
@@ -106,9 +108,31 @@ func set_owner_production_rate(owner_type: int, rate: float) -> void:
 			continue
 		tower.production_rate = rate
 
+## Adds `amount` soldiers to every tower owned by `owner_type`. Used for
+## temporary in-stage rewards (e.g. rewarded ads). Intentionally does NOT
+## clamp to max_capacity: the bonus may exceed normal capacity, while normal
+## production/capacity rules remain unchanged elsewhere.
+func add_soldiers_to_owner(owner_type: int, amount: int) -> int:
+	if amount <= 0:
+		return 0
+	var affected := 0
+	for tower in _towers:
+		if tower.owner_type != owner_type:
+			continue
+		tower.soldier_count += amount
+		affected += 1
+		soldier_count_changed.emit(tower.id, tower.soldier_count)
+	return affected
+
+## Online guest turns local production off; the host sends tower snapshots.
+func set_production_enabled(enabled: bool) -> void:
+	production_enabled = enabled
+
 ## Advances production by one real second's worth. Public-ish so headless
 ## tests can fast-forward production without waiting on the real Timer.
 func _on_production_tick() -> void:
+	if not production_enabled:
+		return
 	for tower in _towers:
 		if tower.owner_type == TowerData.Owner.NEUTRAL:
 			continue

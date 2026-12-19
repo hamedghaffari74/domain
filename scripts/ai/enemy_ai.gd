@@ -21,6 +21,8 @@ const DifficultyPresets := preload("res://scripts/core/difficulty.gd")
 @export var force_ratio := 1.25
 ## How long a full tower may wait before the AI takes an overflow action.
 @export var full_wait_seconds := 3.0
+## Optional Crown Hunt objective: this tower is targeted first when feasible.
+var priority_tower_id := -1
 ## Which faction this controller plays (ENEMY or ENEMY2). Every tower not
 ## owned by this faction is a valid target, so two AIs on the same map also
 ## fight each other (free-for-all).
@@ -210,6 +212,8 @@ func _choose_feasible_target(mine: Array, candidates: Array):
 			continue
 		# Prefer weak defenders and short travel distances.
 		var score: float = float(candidate.soldier_count) + nearest * 0.08
+		if priority_tower_id != -1 and candidate.id == priority_tower_id:
+			score -= 1000.0
 		if score < best_score:
 			best_score = score
 			best = candidate
@@ -222,6 +226,8 @@ func _choose_target_for_tower(tower, candidates: Array):
 		if not _can_attack(tower, candidate):
 			continue
 		var score: float = float(candidate.soldier_count) + float(tower.world_position.distance_to(candidate.world_position)) * 0.08
+		if priority_tower_id != -1 and candidate.id == priority_tower_id:
+			score -= 1000.0
 		if score < best_score:
 			best_score = score
 			best = candidate
@@ -259,6 +265,8 @@ func _choose_pressure_target(source, candidates: Array):
 		if _tower_manager.is_route_blocked(source.world_position, candidate.world_position):
 			continue
 		var score: float = float(candidate.soldier_count) + float(source.world_position.distance_to(candidate.world_position)) * 0.08
+		if priority_tower_id != -1 and candidate.id == priority_tower_id:
+			score -= 1000.0
 		if score < best_score:
 			best_score = score
 			best = candidate

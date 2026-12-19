@@ -10,6 +10,10 @@ extends Resource
 ## number (level_02.tres, level_03.tres ... no gaps) and edit its towers.
 ## CampaignManager discovers it automatically; no code or menu change.
 
+## Level objective. CONQUEST = capture every tower; CROWN_HUNT = capture and
+## hold the designated Crown Tower for `crown_hold_seconds`.
+enum Objective { CONQUEST, CROWN_HUNT }
+
 ## Playable ground size in world units (x = width, y = depth). Walls, water,
 ## camera framing, territory bounds and scenery all follow this value.
 @export var map_size: Vector2 = Vector2(44, 28)
@@ -18,6 +22,12 @@ extends Resource
 ## Blocking wall segments (WallSegment). Soldiers cannot be dispatched across
 ## these walls; routes must go around them via other towers.
 @export var walls: Array = []
+## Objective type (defaults to CONQUEST for all existing campaign levels).
+@export var objective: Objective = Objective.CONQUEST
+## Crown Hunt: id of the tower to capture and hold (-1 outside Crown Hunt).
+@export var crown_tower_id: int = -1
+## Crown Hunt: seconds the player must hold the crown continuously to win.
+@export var crown_hold_seconds: float = 15.0
 ## Optional GameConfig balance override for this level. Empty = the shared
 ## resources/configs/game_config.tres.
 @export var config: Resource
@@ -34,3 +44,6 @@ extends Resource
 ## the central table in resources/configs/campaign_rewards.tres.
 @export var reward_coins: PackedInt32Array = PackedInt32Array()
 @export var reward_gems: PackedInt32Array = PackedInt32Array()
+
+func is_crown_hunt() -> bool:
+	return objective == Objective.CROWN_HUNT

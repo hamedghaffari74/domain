@@ -50,6 +50,37 @@ static func draw_medal(ci: CanvasItem, c: Vector2, r: float, tier: int, earned: 
 		if s > 1.0:
 			ci.draw_colored_polygon(star_points(c + Vector2(r * 0.55, -r * 0.6), s, s * 0.25, 4, 0.0), Color(1, 1, 1, 0.9))
 
+## Small crown icon used for Crown Hunt map marks and counters.
+## earned = false draws a muted grey silhouette.
+static func draw_crown(ci: CanvasItem, c: Vector2, r: float, color: Color = Color(1.0, 0.78, 0.25), earned: bool = true) -> void:
+	var base: Color = color if earned else Color(0.55, 0.56, 0.62, 0.55)
+	var outline_col: Color = base.darkened(0.42)
+	var half := r * 0.95
+	var top := c.y - r * 0.5
+	var bottom := c.y + r * 0.32
+	var pts := PackedVector2Array([
+		Vector2(c.x - half, bottom),
+		Vector2(c.x - half * 1.04, top),
+		Vector2(c.x - half * 0.42, c.y - r * 0.08),
+		Vector2(c.x, top - r * 0.26),
+		Vector2(c.x + half * 0.42, c.y - r * 0.08),
+		Vector2(c.x + half * 1.04, top),
+		Vector2(c.x + half, bottom),
+	])
+	var shadow := PackedVector2Array()
+	for p in pts:
+		shadow.append(p + Vector2(0.0, r * 0.14))
+	ci.draw_colored_polygon(shadow, Color(0, 0, 0, 0.25))
+	ci.draw_colored_polygon(pts, base)
+	var closed := PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[4], pts[5], pts[6], pts[0]])
+	ci.draw_polyline(closed, outline_col, maxf(1.2, r * 0.14), true)
+	ci.draw_rect(Rect2(c.x - half, bottom, half * 2.0, r * 0.3), outline_col)
+	var gem_color: Color = base.lightened(0.45) if earned else Color(0.72, 0.74, 0.78, 0.6)
+	ci.draw_circle(Vector2(c.x - half * 1.02, top), r * 0.14, gem_color)
+	ci.draw_circle(Vector2(c.x, top - r * 0.24), r * 0.16, gem_color)
+	ci.draw_circle(Vector2(c.x + half * 1.02, top), r * 0.14, gem_color)
+	ci.draw_circle(Vector2(c.x, bottom + r * 0.16), r * 0.1, gem_color)
+
 static func draw_coin(ci: CanvasItem, c: Vector2, r: float) -> void:
 	ci.draw_circle(c + Vector2(0, r * 0.12), r, Color(0, 0, 0, 0.25))
 	ci.draw_circle(c, r, COIN_COLOR.darkened(0.32))
@@ -178,11 +209,25 @@ static func _hover_bounds(button: BaseButton) -> void:
 
 static func _stop_hover_tween(button: BaseButton) -> void:
 	var old: Tween = null
-	var stored: Variant = button.get_meta(&"_hover_tween", null)
-	if stored is Tween:
-		old = stored as Tween
+	if button.has_meta(&"_hover_tween"):
+		var stored: Variant = button.get_meta(&"_hover_tween")
+		if stored is Tween:
+			old = stored as Tween
 	if old != null and old.is_valid():
 		old.kill()
+
+## Lets touch drags that start on cards/buttons inside a ScrollContainer bubble
+## up to the ScrollContainer instead of being swallowed by mouse_filter=STOP.
+## Labels and other IGNORE controls stay transparent to input.
+static func allow_touch_scroll(node: Node) -> void:
+	if node == null or node is ScrollContainer:
+		return
+	if node is Control:
+		var control := node as Control
+		if control.mouse_filter != Control.MOUSE_FILTER_IGNORE:
+			control.mouse_filter = Control.MOUSE_FILTER_PASS
+	for child in node.get_children():
+		allow_touch_scroll(child)
 
 static func _hover_in(button: BaseButton) -> void:
 	if not is_instance_valid(button) or button.disabled:

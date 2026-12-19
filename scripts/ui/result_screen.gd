@@ -130,6 +130,56 @@ func show_victory(level_title: String, result: Dictionary, message: String) -> v
 	_campaign_button.text = "Continue"
 	_open(true)
 
+## Crown Hunt result: no medals or coin/gem rewards, just the objective outcome.
+func show_crown_result(victory: bool, title: String, message: String) -> void:
+	_coins = 0
+	_gems = 0
+	if victory:
+		_title.text = "CROWN CLAIMED"
+		_title.add_theme_color_override("font_color", Color(1.0, 0.84, 0.32))
+		_card.add_theme_stylebox_override("panel", UiArt.panel_style(Color(0.18, 0.13, 0.1, 0.97), Color(1.0, 0.8, 0.3)))
+		if not title.is_empty():
+			_subtitle.text = title
+			_subtitle.show()
+		else:
+			_subtitle.hide()
+	else:
+		_title.text = "DEFEAT"
+		_title.add_theme_color_override("font_color", TeamColors.ENEMY.lightened(0.35))
+		_card.add_theme_stylebox_override("panel", UiArt.panel_style(Color(0.08, 0.1, 0.16, 0.97), TeamColors.ENEMY))
+		_subtitle.hide()
+	_difficulty_label.hide()
+	_medal_holder.hide()
+	_medal_label.hide()
+	_reward_row.hide()
+	_message.text = message
+	_retry_button.text = "Replay"
+	_campaign_button.text = "Crown Hunt"
+	_open(false)
+
+## Online 1v1 result: custom title/subtitle/message, no medals or rewards.
+## Rematch is host-only (guest sees only Main Menu and waits for host).
+func show_online_result(title_text: String, subtitle_text: String, message: String, accent: Color, allow_rematch: bool) -> void:
+	_coins = 0
+	_gems = 0
+	_title.text = title_text
+	_title.add_theme_color_override("font_color", accent)
+	_card.add_theme_stylebox_override("panel", UiArt.panel_style(Color(0.12, 0.11, 0.1, 0.97), accent))
+	if subtitle_text.is_empty():
+		_subtitle.hide()
+	else:
+		_subtitle.text = subtitle_text
+		_subtitle.show()
+	_difficulty_label.hide()
+	_medal_holder.hide()
+	_medal_label.hide()
+	_reward_row.hide()
+	_message.text = message
+	_retry_button.text = "Rematch"
+	_retry_button.visible = allow_rematch
+	_campaign_button.text = "Main Menu"
+	_open(false)
+
 ## Defeat (and the plain legacy result without medal details).
 func show_result(victory: bool, message: String) -> void:
 	_coins = 0

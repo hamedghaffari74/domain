@@ -1,9 +1,10 @@
 extends Control
-## Campaign level selection: a vertically scrolling low-poly map (campaign_map)
-## with drag scrolling + inertia, wheel scrolling, parallax clouds, a top bar
-## (Back, medals, coins, gems) and the animated level panel. Everything is
-## built from CampaignManager's level list, so new levels need no UI changes.
-## Dragging past DRAG_THRESHOLD never selects a level.
+## Shared map screen for the normal Campaign and the separate Crown Hunt
+## challenge map: a vertically scrolling low-poly map (campaign_map) with drag
+## scrolling + inertia, wheel scrolling, parallax clouds, a top bar with map
+## switcher tabs (Campaign / Crown), and the animated level panel. Everything
+## is built from CampaignManager's level lists, so new levels need no UI
+## changes. Dragging past DRAG_THRESHOLD never selects a level.
 
 const CampaignMap := preload("res://scripts/ui/campaign_map.gd")
 const CloudLayer := preload("res://scripts/ui/cloud_layer.gd")
@@ -27,9 +28,18 @@ var _view: Control
 var _map: CampaignMap
 var _clouds: CloudLayer
 var _panel: LevelPanel
+var _bg: ColorRect
 var _coins: Label
 var _gems: Label
 var _medals: Label
+var _crown_count_label: Label
+var _village_button: Button
+var _shop_button: Button
+var _campaign_tab: Button
+var _crown_tab: Button
+var _title_label: Label
+var _campaign_pills: Array[Control] = []
+var _crown_pill: Control
 var _toast: Label
 var _toast_tween: Tween
 ## TEMPORARY developer button (debug runs only): toggles unlock-all for testing.
@@ -37,8 +47,13 @@ var _dev_button: Button
 var _shop: ShopPanel
 var _transition: ColorRect
 var _opening_settlement := false
+var _map_crown := false
+var _reveal_started := false
+var _reveal_gen := 0
+var _transition_tween: Tween
 
 var _scroll := 0.0
+var _applied_scroll := -INF
 var _velocity := 0.0
 var _auto := false
 var _auto_target := 0.0
@@ -46,25 +61,31 @@ var _pressed := false
 var _dragged := false
 var _press_pos := Vector2.ZERO
 var _last_motion_us := 0
+var _touch_index := -1
 var _laid_out := false
 var _celebration: Dictionary = {}
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	_build()
-	_map.setup(CampaignManager.get_level_list())
 	_map.celebration_finished.connect(_on_celebration_finished)
+	_map.map_ready.connect(_on_map_ready)
 	_panel.play_requested.connect(_on_play_requested)
+	_panel.closed.connect(_on_overlay_closed)
+	_shop.closed.connect(_on_overlay_closed)
 	CampaignManager.progression_changed.connect(_on_progression_changed)
 	CampaignManager.wallet_changed.connect(_on_wallet_changed)
 	CampaignManager.cosmetics_changed.connect(_on_cosmetics_changed)
-	_celebration = CampaignManager.consume_celebration()
-	_update_wallet()
+	var open_crown: bool = CampaignManager.consume_open_crown_panel() or CampaignManager.is_menu_crown_map()
+	_map_crown = open_crown
+	CampaignManager.set_menu_crown_map(_map_crown)
+	_celebration = {} if _map_crown else CampaignManager.consume_celebration()
+	_apply_map_mode()
 	_view.resized.connect(_layout)
 	_layout.call_deferred()
-	# Fade in after the village transition (also smooths the return from menus).
-	_transition.modulate.a = 1.0
-	create_tween().tween_property(_transition, "modulate:a", 0.0, 0.32).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	# Keep the transition cover up until the first visible map chunk is baked,
+	# then fade in at full frame rate (no slow procedural fallback frames shown).
+	_begin_reveal_wait(1.5)
 	_maybe_show_offline_reward.call_deferred()
 	# The campaign map shares the menu theme; no-op when it is already playing.
 	AudioManager.play_music(&"menu")
@@ -72,11 +93,11 @@ func _ready() -> void:
 # --- UI construction -------------------------------------------------------
 
 func _build() -> void:
-	var bg := ColorRect.new()
-	bg.color = Color(0.46, 0.72, 0.32)
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(bg)
+	_bg = ColorRect.new()
+	_bg.color = Color(0.46, 0.72, 0.32)
+	_bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_bg)
 	_view = Control.new()
 	_view.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_view.clip_contents = true
@@ -128,7 +149,7 @@ func _build_top_bar() -> void:
 	bar.custom_minimum_size = Vector2(0, BAR_HEIGHT)
 	add_child(bar)
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 12)
+	row.add_theme_constant_override("separation", 8)
 	bar.add_child(row)
 	var back := Button.new()
 	back.text = "< Back"
@@ -147,39 +168,58 @@ func _build_top_bar() -> void:
 		_dev_button.pressed.connect(_on_dev_unlock_pressed)
 		row.add_child(_dev_button)
 		_update_dev_button()
-	var village := Button.new()
-	village.text = "Village"
-	village.focus_mode = Control.FOCUS_NONE
-	village.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	village.tooltip_text = "Visit Riverbend village and build with your coins"
-	UiArt.style_button(village, Color(0.36, 0.66, 0.32), 17)
+	# Map switcher tabs.
+	_campaign_tab = Button.new()
+	_campaign_tab.text = "Campaign"
+	_campaign_tab.focus_mode = Control.FOCUS_NONE
+	_campaign_tab.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_campaign_tab.tooltip_text = "Switch to the Campaign map"
+	_campaign_tab.set_meta(&"ui_sound", &"select")
+	_campaign_tab.pressed.connect(_on_tab_pressed.bind(false))
+	row.add_child(_campaign_tab)
+	_crown_tab = Button.new()
+	_crown_tab.text = "Crown"
+	_crown_tab.focus_mode = Control.FOCUS_NONE
+	_crown_tab.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_crown_tab.tooltip_text = "Switch to the Crown Hunt map"
+	_crown_tab.set_meta(&"ui_sound", &"select")
+	_crown_tab.pressed.connect(_on_tab_pressed.bind(true))
+	row.add_child(_crown_tab)
+	_village_button = Button.new()
+	_village_button.text = "Village"
+	_village_button.focus_mode = Control.FOCUS_NONE
+	_village_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_village_button.tooltip_text = "Visit Riverbend village and build with your coins"
+	UiArt.style_button(_village_button, Color(0.36, 0.66, 0.32), 16)
 	# _open_settlement() plays its own confirm sound.
-	village.set_meta(&"ui_sound", &"")
-	village.pressed.connect(_open_settlement)
-	row.add_child(village)
-	var title := Label.new()
-	title.text = "Campaign"
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	title.add_theme_font_size_override("font_size", 28)
-	title.add_theme_color_override("font_color", Color(0.35, 0.22, 0.12))
-	row.add_child(title)
-	var shop := Button.new()
-	shop.text = "Shop"
-	shop.focus_mode = Control.FOCUS_NONE
-	shop.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	shop.tooltip_text = "Buy and equip team colors and patterns"
-	UiArt.style_button(shop, Color(0.96, 0.62, 0.18), 18)
+	_village_button.set_meta(&"ui_sound", &"")
+	_village_button.pressed.connect(_open_settlement)
+	row.add_child(_village_button)
+	_title_label = Label.new()
+	_title_label.text = "Campaign"
+	_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_title_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_title_label.add_theme_font_size_override("font_size", 25)
+	_title_label.add_theme_color_override("font_color", Color(0.35, 0.22, 0.12))
+	row.add_child(_title_label)
+	_shop_button = Button.new()
+	_shop_button.text = "Shop"
+	_shop_button.focus_mode = Control.FOCUS_NONE
+	_shop_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_shop_button.tooltip_text = "Buy and equip team colors and patterns"
+	UiArt.style_button(_shop_button, Color(0.96, 0.62, 0.18), 17)
 	# The shop panel plays its own "open" sound.
-	shop.set_meta(&"ui_sound", &"")
-	shop.pressed.connect(_on_shop_pressed)
-	row.add_child(shop)
+	_shop_button.set_meta(&"ui_sound", &"")
+	_shop_button.pressed.connect(_on_shop_pressed)
+	row.add_child(_shop_button)
 	_medals = _counter(row, GameIcon.Kind.MEDAL, 2)
 	_coins = _counter(row, GameIcon.Kind.COIN, 0)
 	_gems = _counter(row, GameIcon.Kind.GEM, 0)
+	_crown_count_label = _counter(row, GameIcon.Kind.CROWN, 0, true)
+	_update_top_bar()
 
-func _counter(parent: Control, kind: int, tier: int) -> Label:
+func _counter(parent: Control, kind: int, tier: int, crown_pill: bool = false) -> Label:
 	var pill := PanelContainer.new()
 	var box := UiArt.panel_style(Color(0.36, 0.24, 0.14, 0.92), Color(0.25, 0.16, 0.08), 16, 2)
 	box.shadow_size = 0
@@ -190,6 +230,11 @@ func _counter(parent: Control, kind: int, tier: int) -> Label:
 	pill.add_theme_stylebox_override("panel", box)
 	pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	parent.add_child(pill)
+	if crown_pill:
+		_crown_pill = pill
+		pill.visible = false
+	else:
+		_campaign_pills.append(pill)
 	var h := HBoxContainer.new()
 	h.add_theme_constant_override("separation", 6)
 	pill.add_child(h)
@@ -203,6 +248,36 @@ func _counter(parent: Control, kind: int, tier: int) -> Label:
 	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	h.add_child(l)
 	return l
+
+func _apply_map_mode() -> void:
+	var levels: Array = CampaignManager.get_crown_level_list() if _map_crown else CampaignManager.get_level_list()
+	_map.setup(levels, _map_crown)
+	_map.hover_id = -1
+	_map.hover_settlement = false
+	_bg.color = Color(0.28, 0.19, 0.36) if _map_crown else Color(0.46, 0.72, 0.32)
+	_update_top_bar()
+	_update_wallet()
+
+func _update_top_bar() -> void:
+	if _title_label == null:
+		return
+	_title_label.text = "Crown Hunt" if _map_crown else "Campaign"
+	if _village_button != null:
+		_village_button.visible = not _map_crown
+	if _shop_button != null:
+		_shop_button.visible = not _map_crown
+	if _dev_button != null:
+		_dev_button.visible = not _map_crown
+	for pill in _campaign_pills:
+		pill.visible = not _map_crown
+	if _crown_pill != null:
+		_crown_pill.visible = _map_crown
+	if _campaign_tab != null:
+		var camp_color: Color = Color(0.4, 0.34, 0.27) if _map_crown else Color(0.36, 0.66, 0.32)
+		UiArt.style_button(_campaign_tab, camp_color, 15)
+	if _crown_tab != null:
+		var crown_color: Color = Color(0.4, 0.34, 0.27) if not _map_crown else Color(0.62, 0.36, 0.78)
+		UiArt.style_button(_crown_tab, crown_color, 15)
 
 # --- Scrolling -------------------------------------------------------------
 
@@ -220,13 +295,19 @@ func _layout() -> void:
 
 ## Glides to the latest level (or the level just won) when the map opens.
 func _open_focus() -> void:
-	var focus_id: int = CampaignManager.get_focus_level_id()
-	if not _celebration.is_empty():
-		focus_id = int(_celebration.get("level_id", focus_id))
+	var focus_id: int
+	if _map_crown:
+		focus_id = CampaignManager.get_current_crown_id()
+		if focus_id < 1 or CampaignManager.get_crown_level(focus_id) == null:
+			focus_id = 1
+	else:
+		focus_id = CampaignManager.get_focus_level_id()
+		if not _celebration.is_empty():
+			focus_id = int(_celebration.get("level_id", focus_id))
 	var target := _target_for(focus_id)
 	_scroll = _clamp(target + _view.size.y * 0.35)
 	_glide_to(target)
-	if not _celebration.is_empty():
+	if not _map_crown and not _celebration.is_empty():
 		get_tree().create_timer(0.5).timeout.connect(_start_celebration)
 
 func _target_for(id: int) -> float:
@@ -242,6 +323,7 @@ func _glide_to(target: float) -> void:
 	_velocity = 0.0
 
 func _apply_scroll() -> void:
+	_applied_scroll = _scroll
 	_map.position.y = -_scroll
 	_map.set_view(_scroll, _scroll + _view.size.y)
 	_clouds.scroll = _scroll
@@ -264,7 +346,8 @@ func _process(delta: float) -> void:
 				_velocity = 0.0
 		else:
 			_velocity = 0.0
-	_apply_scroll()
+	if _applied_scroll != _scroll:
+		_apply_scroll()
 
 func _wheel(amount: float) -> void:
 	_auto = false
@@ -274,9 +357,41 @@ func _wheel(amount: float) -> void:
 
 # --- Input -----------------------------------------------------------------
 
+## Raw touch events reach Node._input reliably on Android (touch drags are not
+## always delivered as emulated mouse motion to a plain Control's gui_input).
+## Handle map panning/clicking for touches that begin below the top bar.
+func _input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		if _panel.is_open() or _shop.is_open():
+			return
+		var touch := event as InputEventScreenTouch
+		if touch.pressed:
+			if touch.position.y > BAR_HEIGHT:
+				_handle_screen_touch(touch)
+				get_viewport().set_input_as_handled()
+		elif touch.index == _touch_index:
+			_handle_screen_touch(touch)
+			get_viewport().set_input_as_handled()
+		return
+	if event is InputEventScreenDrag:
+		if _panel.is_open() or _shop.is_open():
+			return
+		var drag := event as InputEventScreenDrag
+		if drag.index == _touch_index:
+			_handle_screen_drag(drag)
+			get_viewport().set_input_as_handled()
+
 func _on_view_input(event: InputEvent) -> void:
 	if _panel.is_open() or _shop.is_open():
 		return
+	if OS.get_name() == "Android":
+		# Touch is handled in _input(); ignore emulated mouse press/motion from
+		# touch here so a tap is only processed once. Keep wheel support for an
+		# external mouse if one is connected.
+		if event is InputEventMouseMotion:
+			return
+		if event is InputEventMouseButton and (event as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+			return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
@@ -315,6 +430,45 @@ func _on_view_input(event: InputEvent) -> void:
 		else:
 			_update_hover(mm.position)
 
+func _handle_screen_touch(event: InputEventScreenTouch) -> void:
+	if event.pressed:
+		if _touch_index != -1:
+			return
+		_touch_index = event.index
+		_pressed = true
+		_dragged = false
+		_press_pos = event.position
+		_auto = false
+		_velocity = 0.0
+		_last_motion_us = Time.get_ticks_usec()
+	else:
+		if event.index != _touch_index:
+			return
+		_touch_index = -1
+		_pressed = false
+		if _dragged:
+			# Finger stopped before release: no coasting.
+			if Time.get_ticks_usec() - _last_motion_us > 90000:
+				_velocity = 0.0
+		else:
+			_click(event.position)
+
+func _handle_screen_drag(event: InputEventScreenDrag) -> void:
+	if event.index != _touch_index or not _pressed:
+		return
+	if not _dragged and event.position.distance_to(_press_pos) > DRAG_THRESHOLD:
+		_dragged = true
+		_map.hover_id = -1
+	if not _dragged:
+		return
+	var now := Time.get_ticks_usec()
+	var dt: float = maxf(float(now - _last_motion_us) / 1000000.0, 0.001)
+	_last_motion_us = now
+	var dy: float = event.relative.y
+	_scroll = _clamp(_scroll - dy)
+	var inst: float = clampf(-dy / dt, -MAX_SPEED, MAX_SPEED)
+	_velocity = lerpf(_velocity, inst, 0.35)
+
 func _update_hover(view_pos: Vector2) -> void:
 	var map_pos := view_pos + Vector2(0.0, _scroll)
 	var over_village: bool = _map.settlement_at(map_pos)
@@ -325,7 +479,7 @@ func _update_hover(view_pos: Vector2) -> void:
 		return
 	var id: int = _map.level_at(map_pos)
 	_map.hover_id = id
-	var clickable: bool = id != -1 and CampaignManager.is_level_unlocked(id)
+	var clickable: bool = id != -1 and (_map_crown or CampaignManager.is_level_unlocked(id))
 	_view.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if clickable else Control.CURSOR_ARROW
 
 func _click(view_pos: Vector2) -> void:
@@ -335,6 +489,12 @@ func _click(view_pos: Vector2) -> void:
 		return
 	var id: int = _map.level_at(map_pos)
 	if id == -1:
+		return
+	if _map_crown:
+		var crown_level := CampaignManager.get_crown_level(id)
+		if crown_level != null:
+			_panel.open(crown_level, true)
+			_set_overlay_pause()
 		return
 	var level := CampaignManager.get_level(id)
 	if level == null:
@@ -355,6 +515,7 @@ func _click(view_pos: Vector2) -> void:
 			_show_toast("Locked")
 		return
 	_panel.open(level)
+	_set_overlay_pause()
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
@@ -363,13 +524,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			_shop.close_panel()
 		elif _panel.is_open():
 			_panel.close_panel()
+		elif _map_crown:
+			_switch_map(false)
 		else:
 			_on_back_pressed()
 
 # --- Celebration, wallet, navigation ---------------------------------------
 
 func _start_celebration() -> void:
-	if _celebration.is_empty() or not is_inside_tree():
+	if _map_crown or _celebration.is_empty() or not is_inside_tree():
 		return
 	_map.play_celebration(_celebration)
 	var unlocked_id: int = int(_celebration.get("unlocked_level_id", -1))
@@ -388,7 +551,44 @@ func _on_celebration_finished() -> void:
 	_celebration = {}
 	_map.refresh()
 
+func _set_overlay_pause() -> void:
+	var paused: bool = _panel.is_open() or _shop.is_open()
+	_map.set_paused(paused)
+	_clouds.set_paused(paused)
+
+func _on_overlay_closed() -> void:
+	_set_overlay_pause()
+
+func _begin_reveal_wait(timeout: float) -> void:
+	_reveal_started = false
+	_reveal_gen += 1
+	var gen := _reveal_gen
+	_transition.modulate.a = 1.0
+	if _transition_tween != null and _transition_tween.is_valid():
+		_transition_tween.kill()
+	get_tree().create_timer(timeout, false).timeout.connect(_on_reveal_timeout.bind(gen))
+
+func _on_reveal_timeout(gen: int) -> void:
+	if gen != _reveal_gen:
+		return
+	_begin_reveal()
+
+func _on_map_ready() -> void:
+	_begin_reveal()
+
+func _begin_reveal() -> void:
+	if _reveal_started or not is_inside_tree():
+		return
+	_reveal_started = true
+	if _transition_tween != null and _transition_tween.is_valid():
+		_transition_tween.kill()
+	_transition_tween = create_tween()
+	_transition_tween.tween_property(_transition, "modulate:a", 0.0, 0.32).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+
 func _on_play_requested(level_id: int, difficulty: int) -> void:
+	if _map_crown:
+		CampaignManager.start_crown_level(level_id, difficulty)
+		return
 	if not CampaignManager.is_difficulty_unlocked(level_id, difficulty):
 		return # Locked levels / difficulties must never start.
 	CampaignManager.start_level(level_id, difficulty)
@@ -404,6 +604,8 @@ func _update_wallet() -> void:
 	_coins.text = str(CampaignManager.get_coins())
 	_gems.text = str(CampaignManager.get_gems())
 	_medals.text = "%d/%d" % [CampaignManager.get_total_medal_count(), CampaignManager.get_max_medal_count()]
+	if _crown_count_label != null:
+		_crown_count_label.text = "%d/%d" % [CampaignManager.get_crown_cleared_count(), CampaignManager.get_crown_max_clears()]
 
 func _show_toast(text: String) -> void:
 	_toast.text = text
@@ -414,12 +616,36 @@ func _show_toast(text: String) -> void:
 	_toast_tween.tween_interval(1.4)
 	_toast_tween.tween_property(_toast, "modulate:a", 0.0, 0.4)
 
+func _on_tab_pressed(to_crown: bool) -> void:
+	_switch_map(to_crown)
+
+func _switch_map(to_crown: bool) -> void:
+	if _map_crown == to_crown or _opening_settlement:
+		return
+	AudioManager.play_ui(&"select")
+	if _panel.is_open():
+		_panel.close_panel()
+	if _shop.is_open():
+		_shop.close_panel()
+	_map_crown = to_crown
+	CampaignManager.set_menu_crown_map(to_crown)
+	_celebration = {}
+	_begin_reveal_wait(1.0)
+	_apply_map_mode()
+	if _laid_out:
+		_map.size = Vector2(_view.size.x, _map.content_height())
+		_open_focus()
+		_apply_scroll()
+	_set_overlay_pause()
+
 func _on_shop_pressed() -> void:
 	if _panel.is_open():
 		_panel.close_panel()
 	_shop.open()
+	_set_overlay_pause()
 
-## New team color / pattern: redraw the map in the new look.
+## New team color / pattern: rebake the map so the island tower markers and
+## current-look colors update too.
 func _on_cosmetics_changed() -> void:
 	_map.refresh()
 
@@ -429,7 +655,7 @@ func _on_cosmetics_changed() -> void:
 ## fades in with a small camera-like zoom, and this map fades in again on
 ## return, so the two scenes feel like one continuous camera move.
 func _open_settlement() -> void:
-	if _opening_settlement:
+	if _opening_settlement or _map_crown:
 		return
 	_opening_settlement = true
 	AudioManager.play_ui(&"confirm")
@@ -441,6 +667,8 @@ func _open_settlement() -> void:
 ## Fallback welcome-back popup when the game bypasses the main menu (direct
 ## scene launch or a test). The main menu normally offers it first.
 func _maybe_show_offline_reward() -> void:
+	if _map_crown:
+		return
 	if not SettlementManager.has_pending_reward():
 		return
 	if SettlementManager.was_reward_prompted():

@@ -32,10 +32,20 @@ const REWARD_CONFIG_PATH := "res://resources/configs/campaign_rewards.tres"
 ## Every level runs this one scene; only its layout file differs.
 const LEVEL_SCENE_PATH := "res://scenes/levels/level.tscn"
 const LEVEL_LAYOUT_PATTERN := "res://resources/levels/level_%02d.tres"
+## Crown Hunt challenge layouts are discovered separately from the campaign.
+const CROWN_LAYOUT_PATTERN := "res://resources/levels/crown_%02d.tres"
+const CROWN_EXTRA_KEY := "crown_hunt"
 ## Placeholder entries ("coming soon") fill the list up to this count.
 const MIN_LISTED_LEVELS := 5
 
 var _level_list: Array[LevelData] = []
+var _crown_level_list: Array[LevelData] = []
+## Crown Hunt run state (separate from normal campaign progression).
+var _crown_mode: bool = false
+var _current_crown_id: int = -1
+var _open_crown_panel_once: bool = false
+## Which map the shared campaign/crown select screen should show.
+var _menu_crown_map: bool = false
 var _unlocked_ids: Array[int] = [1] # Level 1 is always unlocked.
 var _tutorial_step: int = 0
 var _tutorial_skipped: bool = false
@@ -71,6 +81,7 @@ var _extra_save: Dictionary = {}
 func _ready() -> void:
 	_reward_config = _load_reward_config()
 	_level_list = _build_default_level_list()
+	_crown_level_list = _build_crown_level_list()
 	_store = ProgressStore.new(SAVE_PATH)
 	_load_progress()
 	_apply_cosmetics()
@@ -121,6 +132,30 @@ func _build_default_level_list() -> Array[LevelData]:
 func layout_path_for(id: int) -> String:
 	return LEVEL_LAYOUT_PATTERN % id
 
+## Crown Hunt levels are discovered from crown_NN.tres files and kept in a
+## separate list so normal campaign progress, unlocks and rewards are untouched.
+func _build_crown_level_list() -> Array[LevelData]:
+	var list: Array[LevelData] = []
+	var id := 1
+	while ResourceLoader.exists(CROWN_LAYOUT_PATTERN % id):
+		var level := _make_level(id, "Crown %d" % id, LEVEL_SCENE_PATH, CROWN_LAYOUT_PATTERN % id)
+		_read_layout_info(level)
+		list.append(level)
+		id += 1
+	return list
+
+func get_crown_level_list() -> Array[LevelData]:
+	return _crown_level_list
+
+func get_crown_level(id: int) -> LevelData:
+	for level in _crown_level_list:
+		if level.id == id:
+			return level
+	return null
+
+func get_crown_level_count() -> int:
+	return _crown_level_list.size()
+
 func _make_level(id: int, display_name: String, scene_path: String, layout_path: String) -> LevelData:
 	var level := LevelData.new()
 	level.id = id
@@ -147,6 +182,11 @@ func _read_layout_info(level: LevelData) -> void:
 	var gems_value: Variant = layout.get("reward_gems")
 	if typeof(gems_value) == TYPE_PACKED_INT32_ARRAY:
 		level.reward_gems = gems_value
+	if layout.has_method("is_crown_hunt") and bool(layout.call("is_crown_hunt")):
+		level.is_crown_hunt = true
+	var hold_value: Variant = layout.get("crown_hold_seconds")
+	if _is_number(hold_value):
+		level.crown_hold_seconds = float(hold_value)
 
 # --- Unlocks ---------------------------------------------------------------
 
@@ -288,8 +328,50 @@ func start_level(id: int, difficulty: int = -1) -> bool:
 		set_difficulty(d)
 	_current_level_id = id
 	_focus_level_id = id
+	_crown_mode = false
+	_current_crown_id = -1
+	_menu_crown_map = false
 	get_tree().change_scene_to_file(level.scene_path)
 	return true
+
+## Opens a Crown Hunt challenge through the same level scene. Crown Hunt has
+## its own level list and completion tracking, so normal campaign saves,
+## unlocks, medals and rewards are never affected.
+func start_crown_level(id: int, difficulty: int = -1) -> bool:
+	var level := get_crown_level(id)
+	if level == null or not level.is_playable():
+		return false
+	var d: int = _difficulty if difficulty < 0 else DifficultyPresets.clamp_level(difficulty)
+	if difficulty >= 0:
+		set_difficulty(d)
+	_crown_mode = true
+	_current_crown_id = id
+	_open_crown_panel_once = false
+	_menu_crown_map = true
+	get_tree().change_scene_to_file(level.scene_path)
+	return true
+
+func is_crown_mode() -> bool:
+	return _crown_mode
+
+func get_current_crown_id() -> int:
+	return _current_crown_id
+
+## Ask the campaign map to open on the Crown Hunt map after returning.
+func request_open_crown_panel() -> void:
+	_open_crown_panel_once = true
+	_menu_crown_map = true
+
+func consume_open_crown_panel() -> bool:
+	var requested := _open_crown_panel_once
+	_open_crown_panel_once = false
+	return requested
+
+func is_menu_crown_map() -> bool:
+	return _menu_crown_map
+
+func set_menu_crown_map(on: bool) -> void:
+	_menu_crown_map = on
 
 func get_current_level_id() -> int:
 	return _current_level_id
@@ -490,6 +572,65 @@ func consume_celebration() -> Dictionary:
 	_pending_celebration = {}
 	return celebration
 
+# --- Crown Hunt progress ---------------------------------------------------
+
+## True when the Crown Hunt level was cleared on `difficulty`. Stored in the
+## existing save file under extra.crown_hunt; no coins/gems/medals are used.
+func is_crown_level_completed(level_id: int, difficulty: int) -> bool:
+	var section := get_extra_save(CROWN_EXTRA_KEY)
+	var completed_value: Variant = section.get("completed", {})
+	if typeof(completed_value) != TYPE_DICTIONARY:
+		return false
+	var completed: Dictionary = completed_value
+	var level_value: Variant = completed.get(str(level_id), {})
+	if typeof(level_value) != TYPE_DICTIONARY:
+		return false
+	var level_entry: Dictionary = level_value
+	var key := DifficultyPresets.key_for(DifficultyPresets.clamp_level(difficulty))
+	return _as_bool(level_entry.get(key, false))
+
+## True when the Crown Hunt level was cleared on any difficulty.
+func is_crown_level_cleared_any(level_id: int) -> bool:
+	for d in DifficultyPresets.COUNT:
+		if is_crown_level_completed(level_id, d):
+			return true
+	return false
+
+## Total Crown Hunt clears across all levels and difficulties (for the map HUD).
+func get_crown_cleared_count() -> int:
+	var count := 0
+	for level in _crown_level_list:
+		for d in DifficultyPresets.COUNT:
+			if is_crown_level_completed(level.id, d):
+				count += 1
+	return count
+
+func get_crown_max_clears() -> int:
+	return _crown_level_list.size() * DifficultyPresets.COUNT
+
+## Marks a Crown Hunt clear and saves immediately. Returns {level_id,
+## difficulty, first_clear}. Does not touch normal campaign progression.
+func record_crown_victory(level_id: int, difficulty: int) -> Dictionary:
+	var d := DifficultyPresets.clamp_level(difficulty)
+	var dkey := DifficultyPresets.key_for(d)
+	var section := get_extra_save(CROWN_EXTRA_KEY)
+	var completed: Dictionary = {}
+	var completed_value: Variant = section.get("completed", {})
+	if typeof(completed_value) == TYPE_DICTIONARY:
+		completed = (completed_value as Dictionary).duplicate(true)
+	var level_value: Variant = completed.get(str(level_id), {})
+	var level_entry: Dictionary = {}
+	if typeof(level_value) == TYPE_DICTIONARY:
+		level_entry = (level_value as Dictionary).duplicate()
+	var first_clear: bool = not _as_bool(level_entry.get(dkey, false))
+	level_entry[dkey] = true
+	completed[str(level_id)] = level_entry
+	section["completed"] = completed
+	set_extra_save(CROWN_EXTRA_KEY, section)
+	save_progress()
+	progression_changed.emit()
+	return {"level_id": level_id, "difficulty": d, "first_clear": first_clear}
+
 static func _blank_entry() -> Dictionary:
 	return {"completed": false, "medal": false, "reward_claimed": false, "wins": 0}
 
@@ -666,6 +807,10 @@ func _reset_state() -> void:
 	_level_progress = {}
 	_pending_celebration = {}
 	_focus_level_id = -1
+	_crown_mode = false
+	_current_crown_id = -1
+	_open_crown_panel_once = false
+	_menu_crown_map = false
 	_extra_save = {}
 	_load_cosmetics({})
 

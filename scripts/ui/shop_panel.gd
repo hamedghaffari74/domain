@@ -21,6 +21,7 @@ const TABS := [["color", "Colors"], ["two_tone", "Two-Tone"], ["pattern", "Patte
 
 var _tab: String = "color"
 var _card: PanelContainer
+var _scroll: ScrollContainer
 var _grid: GridContainer
 var _coins: Label
 var _message: Label
@@ -28,9 +29,10 @@ var _preview: CosmeticSwatch
 var _preview_label: Label
 var _tab_buttons: Dictionary = {}
 var _open: bool = false
+var _last_scroll_msec: int = -10000
 
 func _ready() -> void:
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	visible = false
 	_build()
@@ -41,10 +43,14 @@ func is_open() -> bool:
 	return _open
 
 func open() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_open = true
 	visible = true
+	_update_layout()
 	_message.text = ""
+	_last_scroll_msec = -10000
 	_refresh()
+	_scroll.scroll_vertical = 0
 	AudioManager.play_ui(&"open")
 	modulate.a = 0.0
 	create_tween().tween_property(self, "modulate:a", 1.0, 0.15)
@@ -62,17 +68,17 @@ func close_panel() -> void:
 func _build() -> void:
 	var dim := ColorRect.new()
 	dim.color = Color(0, 0, 0, 0.55)
-	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	dim.mouse_filter = Control.MOUSE_FILTER_STOP
 	dim.gui_input.connect(_on_dim_input)
 	add_child(dim)
 	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(center)
 	_card = PanelContainer.new()
 	_card.add_theme_stylebox_override("panel", UiArt.panel_style(Color(0.98, 0.92, 0.76, 0.98), CARD_BORDER))
-	_card.custom_minimum_size = Vector2(780, 560)
+	_card.custom_minimum_size = Vector2(800, 600)
 	center.add_child(_card)
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 12)
@@ -135,16 +141,19 @@ func _build() -> void:
 		tabs.add_child(b)
 		_tab_buttons[key] = b
 	# Item grid.
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	col.add_child(scroll)
+	_scroll = ScrollContainer.new()
+	_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.mouse_filter = Control.MOUSE_FILTER_STOP
+	_scroll.get_v_scroll_bar().value_changed.connect(_on_scroll_value_changed)
+	col.add_child(_scroll)
 	_grid = GridContainer.new()
 	_grid.columns = 5
 	_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_grid.mouse_filter = Control.MOUSE_FILTER_PASS
 	_grid.add_theme_constant_override("h_separation", 10)
 	_grid.add_theme_constant_override("v_separation", 10)
-	scroll.add_child(_grid)
+	_scroll.add_child(_grid)
 	_message = Label.new()
 	_message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_message.add_theme_font_size_override("font_size", 18)
@@ -190,6 +199,7 @@ func _make_card(item: Dictionary) -> Control:
 	panel.add_child(v)
 	var swatch := CosmeticSwatch.new()
 	var is_tower: bool = String(item.get("type", "")) == Cosmetics.TYPE_TOWER
+	swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	swatch.custom_minimum_size = Vector2(0, 84 if is_tower else 56)
 	v.add_child(swatch)
 	swatch.set_look(TeamColors.player_primary, TeamColors.player_secondary, TeamColors.player_two_tone)
@@ -235,7 +245,24 @@ func _refresh() -> void:
 		child.queue_free()
 	for item in Cosmetics.items_of_type(_tab):
 		_grid.add_child(_make_card(item))
+	# Touch drags starting on any card/button must bubble to the ScrollContainer.
+	UiArt.allow_touch_scroll(_grid)
 	_update_preview()
+
+func _update_layout() -> void:
+	if _card == null:
+		return
+	var vp: Vector2 = get_viewport_rect().size
+	_card.custom_minimum_size = Vector2(
+		minf(820.0, maxf(620.0, vp.x - 40.0)),
+		minf(600.0, maxf(420.0, vp.y - 32.0))
+	)
+
+func _on_scroll_value_changed(_value: float) -> void:
+	_last_scroll_msec = Time.get_ticks_msec()
+
+func _was_recently_scrolled() -> bool:
+	return Time.get_ticks_msec() - _last_scroll_msec < 220
 
 func _update_coins() -> void:
 	if _coins != null:
@@ -264,8 +291,13 @@ func _select_tab(key: String) -> void:
 	_tab = key
 	_message.text = ""
 	_refresh()
+	if _scroll != null:
+		_scroll.scroll_vertical = 0
+	_last_scroll_msec = -10000
 
 func _on_buy_pressed(id: String) -> void:
+	if _was_recently_scrolled():
+		return
 	var result: Dictionary = CampaignManager.buy_cosmetic(id)
 	var item_name: String = String(Cosmetics.get_item(id).get("name", id))
 	if bool(result.get("ok", false)):
@@ -281,6 +313,8 @@ func _on_buy_pressed(id: String) -> void:
 		AudioManager.play_ui(&"error")
 
 func _on_equip_pressed(id: String) -> void:
+	if _was_recently_scrolled():
+		return
 	if CampaignManager.equip_cosmetic(id):
 		_show_message("Equipped %s" % String(Cosmetics.get_item(id).get("name", id)), true)
 

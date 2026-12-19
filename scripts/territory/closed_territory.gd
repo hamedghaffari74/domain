@@ -339,6 +339,7 @@ func _add_flat_mesh_to(parent: Node3D, node_name: String, vertices: PackedVector
 	instance.name = node_name
 	instance.mesh = mesh
 	instance.material_override = material
+	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(instance)
 
 ## Live update when a tower is captured: ownership changes and cities are

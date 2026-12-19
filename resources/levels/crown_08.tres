@@ -1,0 +1,174 @@
+[gd_resource type="Resource" script_class="LevelLayout" load_steps=27 format=3]
+
+[ext_resource type="Script" path="res://scripts/levels/level_layout.gd" id="1"]
+[ext_resource type="Script" path="res://scripts/levels/tower_spawn.gd" id="2"]
+[ext_resource type="Script" path="res://scripts/levels/wall_segment.gd" id="3"]
+
+[sub_resource type="Resource" id="Wall_1"]
+script = ExtResource("3")
+start = Vector2(-30, 0)
+end = Vector2(-17, 0)
+
+[sub_resource type="Resource" id="Wall_2"]
+script = ExtResource("3")
+start = Vector2(-11, 0)
+end = Vector2(11, 0)
+
+[sub_resource type="Resource" id="Wall_3"]
+script = ExtResource("3")
+start = Vector2(17, 0)
+end = Vector2(30, 0)
+
+[sub_resource type="Resource" id="Tower_1"]
+script = ExtResource("2")
+id = 1
+owner_type = 0
+position = Vector2(0, -6)
+soldiers = 7
+
+[sub_resource type="Resource" id="Tower_2"]
+script = ExtResource("2")
+id = 2
+owner_type = 1
+position = Vector2(-22, 17)
+soldiers = 14
+
+[sub_resource type="Resource" id="Tower_3"]
+script = ExtResource("2")
+id = 3
+owner_type = 1
+position = Vector2(0, 18)
+soldiers = 13
+
+[sub_resource type="Resource" id="Tower_4"]
+script = ExtResource("2")
+id = 4
+owner_type = 1
+position = Vector2(22, 17)
+soldiers = 14
+
+[sub_resource type="Resource" id="Tower_5"]
+script = ExtResource("2")
+id = 5
+owner_type = 2
+position = Vector2(-25, -15)
+soldiers = 14
+
+[sub_resource type="Resource" id="Tower_6"]
+script = ExtResource("2")
+id = 6
+owner_type = 2
+position = Vector2(-12, -17)
+soldiers = 12
+
+[sub_resource type="Resource" id="Tower_7"]
+script = ExtResource("2")
+id = 7
+owner_type = 3
+position = Vector2(25, -15)
+soldiers = 14
+
+[sub_resource type="Resource" id="Tower_8"]
+script = ExtResource("2")
+id = 8
+owner_type = 3
+position = Vector2(12, -17)
+soldiers = 12
+
+[sub_resource type="Resource" id="Tower_9"]
+script = ExtResource("2")
+id = 9
+owner_type = 0
+position = Vector2(-14, 6)
+soldiers = 8
+
+[sub_resource type="Resource" id="Tower_10"]
+script = ExtResource("2")
+id = 10
+owner_type = 0
+position = Vector2(14, 6)
+soldiers = 8
+
+[sub_resource type="Resource" id="Tower_11"]
+script = ExtResource("2")
+id = 11
+owner_type = 0
+position = Vector2(-14, -5)
+soldiers = 7
+
+[sub_resource type="Resource" id="Tower_12"]
+script = ExtResource("2")
+id = 12
+owner_type = 0
+position = Vector2(14, -5)
+soldiers = 7
+
+[sub_resource type="Resource" id="Tower_13"]
+script = ExtResource("2")
+id = 13
+owner_type = 0
+position = Vector2(0, -13)
+soldiers = 9
+
+[sub_resource type="Resource" id="Tower_14"]
+script = ExtResource("2")
+id = 14
+owner_type = 0
+position = Vector2(-27, -6)
+soldiers = 7
+
+[sub_resource type="Resource" id="Tower_15"]
+script = ExtResource("2")
+id = 15
+owner_type = 0
+position = Vector2(27, -6)
+soldiers = 7
+
+[sub_resource type="Resource" id="Tower_16"]
+script = ExtResource("2")
+id = 16
+owner_type = 0
+position = Vector2(-27, 8)
+soldiers = 7
+
+[sub_resource type="Resource" id="Tower_17"]
+script = ExtResource("2")
+id = 17
+owner_type = 0
+position = Vector2(27, 8)
+soldiers = 7
+
+[sub_resource type="Resource" id="Tower_18"]
+script = ExtResource("2")
+id = 18
+owner_type = 0
+position = Vector2(-9, 11)
+soldiers = 7
+
+[sub_resource type="Resource" id="Tower_19"]
+script = ExtResource("2")
+id = 19
+owner_type = 0
+position = Vector2(9, 11)
+soldiers = 7
+
+[sub_resource type="Resource" id="Tower_20"]
+script = ExtResource("2")
+id = 20
+owner_type = 0
+position = Vector2(-9, -9)
+soldiers = 7
+
+[resource]
+script = ExtResource("1")
+map_size = Vector2(68, 42)
+towers = [SubResource("Tower_1"), SubResource("Tower_2"), SubResource("Tower_3"), SubResource("Tower_4"), SubResource("Tower_5"), SubResource("Tower_6"), SubResource("Tower_7"), SubResource("Tower_8"), SubResource("Tower_9"), SubResource("Tower_10"), SubResource("Tower_11"), SubResource("Tower_12"), SubResource("Tower_13"), SubResource("Tower_14"), SubResource("Tower_15"), SubResource("Tower_16"), SubResource("Tower_17"), SubResource("Tower_18"), SubResource("Tower_19"), SubResource("Tower_20")]
+walls = [SubResource("Wall_1"), SubResource("Wall_2"), SubResource("Wall_3")]
+objective = 1
+crown_tower_id = 1
+crown_hold_seconds = 35.0
+display_name = "Crownfall"
+description = "A broken wall guards the crown behind two narrow gates. Seize a gate, storm the keep, and hold the crown for 35 seconds."
+show_tutorial = false
+scenery_seed = 20260108
+scenery_count = 140

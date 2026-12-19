@@ -43,6 +43,8 @@ const CARD_BG := Color(0.055, 0.070, 0.095, 0.985)
 const BODY_BG := Color(0.030, 0.042, 0.058, 0.90)
 
 var _dim: ColorRect
+var _margin: MarginContainer
+var _center: CenterContainer
 var _card: PanelContainer
 var _toast: Label
 var _back_button: Button
@@ -75,8 +77,10 @@ var _scroll_value: Label
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	visible = false
 	_build()
+	get_viewport().size_changed.connect(_apply_layout)
 	_save_timer = Timer.new()
 	_save_timer.one_shot = true
 	_save_timer.wait_time = 0.4
@@ -100,6 +104,7 @@ func open(tab: StringName = &"") -> void:
 	_select_tab(_active_tab, false)
 	visible = true
 	_open = true
+	_apply_layout()
 	modulate.a = 0.0
 	if _tween != null and _tween.is_valid():
 		_tween.kill()
@@ -141,30 +146,30 @@ func _unhandled_input(event: InputEvent) -> void:
 func _build() -> void:
 	_dim = ColorRect.new()
 	_dim.color = Color(0.012, 0.018, 0.028, 0.76)
-	_dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_dim.mouse_filter = Control.MOUSE_FILTER_STOP
 	_dim.gui_input.connect(_on_dim_input)
 	add_child(_dim)
 
-	var margin := MarginContainer.new()
-	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
-	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	margin.add_theme_constant_override("margin_left", 24)
-	margin.add_theme_constant_override("margin_top", 24)
-	margin.add_theme_constant_override("margin_right", 24)
-	margin.add_theme_constant_override("margin_bottom", 24)
-	add_child(margin)
+	_margin = MarginContainer.new()
+	_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_margin.add_theme_constant_override("margin_left", 16)
+	_margin.add_theme_constant_override("margin_top", 16)
+	_margin.add_theme_constant_override("margin_right", 16)
+	_margin.add_theme_constant_override("margin_bottom", 16)
+	add_child(_margin)
 
-	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	margin.add_child(center)
+	_center = CenterContainer.new()
+	_center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_margin.add_child(_center)
 
 	_card = PanelContainer.new()
 	_card.custom_minimum_size = Vector2(860.0, 596.0)
 	_card.mouse_filter = Control.MOUSE_FILTER_STOP
 	_card.add_theme_stylebox_override("panel", _card_style())
-	center.add_child(_card)
+	_center.add_child(_card)
 
 	var outer := MarginContainer.new()
 	outer.add_theme_constant_override("margin_left", 26)
@@ -260,6 +265,25 @@ func _build() -> void:
 	_back_button.tooltip_text = "Return to the main menu (Esc)."
 	_back_button.pressed.connect(close)
 	footer.add_child(_back_button)
+
+func _apply_layout() -> void:
+	if _card == null:
+		return
+	# Re-assert the full-rect anchors every time the panel opens. This keeps
+	# the dark backdrop and centered card correct even when the root was
+	# hidden while the window/aspect changed.
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if _dim != null:
+		_dim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if _margin != null:
+		_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if _center != null:
+		_center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var vp: Vector2 = get_viewport_rect().size
+	_card.custom_minimum_size = Vector2(
+		minf(860.0, maxf(520.0, vp.x - 32.0)),
+		minf(596.0, maxf(420.0, vp.y - 28.0))
+	)
 
 func _build_audio_page(page: VBoxContainer) -> void:
 	page.add_child(_caption("MIXER"))
