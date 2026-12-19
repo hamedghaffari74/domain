@@ -40,6 +40,10 @@ signal territory_updated
 @export var max_component_distance := 17.0
 
 const EDGE_EPSILON := 0.0001
+## Region fill/border/label reveal + exit timing (seconds).
+const REGION_ENTER_DURATION := 0.42
+const REGION_EXIT_DURATION := 0.3
+const REGION_ENTER_SCALE := 0.9
 
 var _towers: Array = []
 var _positions: Dictionary = {} # id -> Vector2
@@ -48,6 +52,11 @@ var _regions: Array = []
 var _regions_by_tower: Dictionary = {} # tower_id -> Array[region_id]
 var _region_materials: Dictionary = {}
 var _region_nodes: Dictionary = {}
+# Region key -> animated visual state (active regions + exiting ones fading out).
+var _visuals: Dictionary = {}
+
+func _ready() -> void:
+	_refresh_visual_processing()
 
 func build(towers: Array) -> void:
 	_towers = towers.duplicate()
@@ -99,6 +108,7 @@ func _compute_regions() -> void:
 			var region := {
 				"id": region_id,
 				"owner": owner_type,
+				"key": _region_key(owner_type, component),
 				"tower_ids": component.duplicate(),
 				"polygon": hull,
 				"centroid": centroid,
@@ -246,48 +256,85 @@ func _polygon_area(polygon: PackedVector2Array) -> float:
 
 # --- Visuals ---------------------------------------------------------------
 
+func _region_key(owner_type: int, tower_ids: Array) -> String:
+	var ids: Array = tower_ids.duplicate()
+	ids.sort()
+	return "%d:%s" % [owner_type, str(ids)]
+
+## Rebuilds the territory overlay with smooth transitions: regions whose
+## owner+tower set is unchanged are kept as-is, newly formed regions expand
+## and fade in, and regions that broke/merged/changed owner fade back out.
 func _rebuild_visuals() -> void:
-	for child in get_children():
-		child.queue_free()
 	_region_materials.clear()
 	_region_nodes.clear()
+	for visual in _visuals.values():
+		visual["keep"] = false
 	for region in _regions:
-		_build_region(region)
+		var owner_type: int = int(region["owner"])
+		var key := _region_key(owner_type, region["tower_ids"])
+		var visual: Dictionary
+		if _visuals.has(key):
+			visual = _visuals[key]
+			var existing_label: Label3D = visual["label"]
+			existing_label.text = str(int(region["population"]))
+		else:
+			visual = _create_region_visual(region, key)
+			_visuals[key] = visual
+		visual["keep"] = true
+		visual["target"] = 1.0
+		_region_nodes[region["id"]] = visual["container"]
+		_region_materials[region["id"]] = visual["fill_mat"]
+	for key in _visuals.keys():
+		var visual: Dictionary = _visuals[key]
+		if not bool(visual["keep"]):
+			visual["target"] = 0.0
+	_refresh_visual_processing()
 
-func _build_region(region: Dictionary) -> void:
-	var owner_type: int = region["owner"]
+func _create_region_visual(region: Dictionary, key: String) -> Dictionary:
+	var owner_type: int = int(region["owner"])
 	var polygon: PackedVector2Array = region["polygon"]
+	var centroid: Vector2 = region["centroid"]
 	var container := Node3D.new()
 	container.name = "Region_%d" % int(region["id"])
+	container.position = Vector3(centroid.x, 0.0, centroid.y)
 	add_child(container)
-	_region_nodes[region["id"]] = container
+	# Ground meshes sit in a scalable child so the population label stays
+	# undistorted above them; meshes are local to the centroid pivot.
+	var content := Node3D.new()
+	content.name = "Content"
+	container.add_child(content)
+
+	var local_polygon := PackedVector2Array()
+	for point in polygon:
+		local_polygon.append(point - centroid)
 
 	var color := color_for_owner(owner_type)
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	material.albedo_color = Color(color.r, color.g, color.b, 0.4)
-	_region_materials[region["id"]] = material
+	var fill_color := Color(color.r, color.g, color.b, 0.4)
+	var fill_material := StandardMaterial3D.new()
+	fill_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	fill_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	fill_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	fill_material.albedo_color = Color(fill_color.r, fill_color.g, fill_color.b, 0.0)
 
 	# One flat fan for the whole city: no internal seams or triangle lines.
 	var fill_vertices := PackedVector3Array()
-	for i in range(1, polygon.size() - 1):
-		fill_vertices.append(Vector3(polygon[0].x, surface_height, polygon[0].y))
-		fill_vertices.append(Vector3(polygon[i].x, surface_height, polygon[i].y))
-		fill_vertices.append(Vector3(polygon[i + 1].x, surface_height, polygon[i + 1].y))
-	_add_flat_mesh_to(container, "Fill", fill_vertices, material)
+	for i in range(1, local_polygon.size() - 1):
+		fill_vertices.append(Vector3(local_polygon[0].x, surface_height, local_polygon[0].y))
+		fill_vertices.append(Vector3(local_polygon[i].x, surface_height, local_polygon[i].y))
+		fill_vertices.append(Vector3(local_polygon[i + 1].x, surface_height, local_polygon[i + 1].y))
+	_add_flat_mesh_to(content, "Fill", fill_vertices, fill_material)
 
 	# Thick team border around the outer perimeter only.
-	var border_vertices := PackedVector3Array()
-	for i in polygon.size():
-		_append_quad(border_vertices, polygon[i], polygon[(i + 1) % polygon.size()], border_width, border_height)
+	var border_color := Color(color.r * 1.1, color.g * 1.1, color.b * 1.1, 0.95)
 	var border_material := StandardMaterial3D.new()
 	border_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	border_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	border_material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	border_material.albedo_color = Color(color.r * 1.1, color.g * 1.1, color.b * 1.1, 0.95)
-	_add_flat_mesh_to(container, "Border", border_vertices, border_material)
+	border_material.albedo_color = Color(border_color.r, border_color.g, border_color.b, 0.0)
+	var border_vertices := PackedVector3Array()
+	for i in local_polygon.size():
+		_append_quad(border_vertices, local_polygon[i], local_polygon[(i + 1) % local_polygon.size()], border_width, border_height)
+	_add_flat_mesh_to(content, "Border", border_vertices, border_material)
 
 	# Small population nameplate in the top-right corner of the city.
 	var min_point := Vector2(INF, INF)
@@ -300,15 +347,82 @@ func _build_region(region: Dictionary) -> void:
 	var label := Label3D.new()
 	label.name = "PopulationLabel"
 	label.text = str(int(region["population"]))
-	label.position = Vector3(max_point.x - 0.9, 2.6, min_point.y + 0.9)
+	label.position = Vector3(max_point.x - 0.9 - centroid.x, 2.6, min_point.y + 0.9 - centroid.y)
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.no_depth_test = false
 	label.font_size = 112
 	label.pixel_size = 0.0075
 	label.outline_size = 36
-	label.outline_modulate = Color(0.03, 0.03, 0.04, 1)
-	label.modulate = Color(1.0, 0.96, 0.88)
+	label.outline_modulate = Color(0.03, 0.03, 0.04, 0.0)
+	label.modulate = Color(1.0, 0.96, 0.88, 0.0)
 	container.add_child(label)
+
+	var visual := {
+		"key": key,
+		"container": container,
+		"content": content,
+		"fill_mat": fill_material,
+		"border_mat": border_material,
+		"fill_color": fill_color,
+		"border_color": border_color,
+		"label": label,
+		"label_color": Color(1.0, 0.96, 0.88, 1.0),
+		"label_outline": Color(0.03, 0.03, 0.04, 1.0),
+		"progress": 0.0,
+		"target": 1.0,
+		"keep": true,
+	}
+	_apply_visual_progress(visual, 0.0)
+	return visual
+
+func _apply_visual_progress(visual: Dictionary, progress: float) -> void:
+	var p: float = clampf(progress, 0.0, 1.0)
+	var eased: float = p * p * (3.0 - 2.0 * p)
+	var scale_xz: float = lerpf(REGION_ENTER_SCALE, 1.0, eased)
+	var content: Node3D = visual["content"]
+	content.scale = Vector3(scale_xz, 1.0, scale_xz)
+	var fill_color: Color = visual["fill_color"]
+	(visual["fill_mat"] as StandardMaterial3D).albedo_color = Color(fill_color.r, fill_color.g, fill_color.b, fill_color.a * eased)
+	var border_color: Color = visual["border_color"]
+	(visual["border_mat"] as StandardMaterial3D).albedo_color = Color(border_color.r, border_color.g, border_color.b, border_color.a * eased)
+	var label: Label3D = visual["label"]
+	var label_color: Color = visual["label_color"]
+	label.modulate = Color(label_color.r, label_color.g, label_color.b, label_color.a * eased)
+	var outline_color: Color = visual["label_outline"]
+	label.outline_modulate = Color(outline_color.r, outline_color.g, outline_color.b, outline_color.a * eased)
+
+func _refresh_visual_processing() -> void:
+	var animating := false
+	for visual in _visuals.values():
+		if absf(float(visual["progress"]) - float(visual["target"])) > 0.0001:
+			animating = true
+			break
+	set_process(animating)
+
+func _process(delta: float) -> void:
+	var any := false
+	for key in _visuals.keys():
+		var visual: Dictionary = _visuals[key]
+		var progress: float = float(visual["progress"])
+		var target: float = float(visual["target"])
+		if absf(progress - target) <= 0.0001:
+			continue
+		var duration: float = REGION_ENTER_DURATION if target > progress else REGION_EXIT_DURATION
+		var step: float = delta / maxf(duration, 0.001)
+		if progress < target:
+			progress = minf(target, progress + step)
+		else:
+			progress = maxf(target, progress - step)
+		visual["progress"] = progress
+		_apply_visual_progress(visual, progress)
+		if target <= 0.0 and progress <= 0.0:
+			var container: Node3D = visual["container"]
+			container.queue_free()
+			_visuals.erase(key)
+		elif absf(progress - target) > 0.0001:
+			any = true
+	if not any:
+		set_process(false)
 
 func _append_quad(vertices: PackedVector3Array, p: Vector2, q: Vector2, width: float, height: float) -> void:
 	var direction := q - p

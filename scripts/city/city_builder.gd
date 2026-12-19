@@ -13,9 +13,15 @@ extends Node3D
 ## Performance: every building part is accumulated as a transform and flushed
 ## into one MultiMeshInstance3D per (owner, role). A whole map of cities then
 ## costs a couple of dozen draw calls instead of hundreds of MeshInstance3D
-## nodes, which keeps weak mobile GPUs smooth. Everything is still static and
-## deterministic (seeded by region id and tower ids); decorative only: no
-## collision, no economy.
+## nodes, which keeps weak mobile GPUs smooth. Everything is deterministic
+## (seeded by region tower ids); decorative only: no collision, no economy.
+##
+## Animation: when a city forms (capture/merge), its buildings grow up out of
+## the ground in a staggered wave from the city centre; when a city breaks or
+## changes owner, its old buildings shrink back into the ground. Unchanged
+## cities keep their original MultiMesh batches and are not animated at all,
+## so the steady-state cost stays identical to the static version. Only the
+## transforms of the involved MultiMesh chunks are touched while animating.
 
 const TowerData := preload("res://scripts/towers/tower_data.gd")
 ## Team tint colors come from the shared palette.
@@ -50,18 +56,37 @@ const BUILDING_SCALE := 1.5
 const MIN_BUILDING_DISTANCE := 2.1
 const MIN_TOWER_DISTANCE := 2.4
 const EDGE_MARGIN := 1.25
+## Approximate footprint radius of each building type at root scale 1.0
+## (indexed by TYPE_*); used for adaptive placement in tiny/thin territories.
+const FOOT_RADIUS := [1.20, 1.20, 2.15, 1.30, 2.20, 0.80, 1.00]
+const FOOT_SCALE_VARIATION_MAX := 1.12
+## Smallest building root scale, used for degenerate sliver territories so a
+## valid enclosed region always shows at least one miniature building.
+const MIN_BUILD_SCALE := 0.035
+## Building rise/fall animation timing (seconds).
+const GROW_DURATION := 0.46
+const FADE_DURATION := 0.26
+const WAVE_DELAY_PER_UNIT := 0.055
+const MAX_WAVE_DELAY := 0.34
+const MIN_ANIM_SCALE := 0.0001
 
 # Shared meshes built once in _ready(), reused by every building instance.
 var _meshes: Dictionary = {}
 # Shared materials: [owner][role] -> StandardMaterial3D.
 var _materials: Dictionary = {}
 var _region_building_counts: Dictionary = {}
-# Key "owner|role" -> { "owner": int, "role": String, "xforms": Array }
-var _batches: Dictionary = {}
+# Current building descriptors (deterministic layout per region).
+var _buildings: Array[Dictionary] = []
+# Buildings whose region vanished/changed owner and are shrinking away.
+var _fading: Array[Dictionary] = []
+# Key "owner|role" -> { "node": MultiMeshInstance3D, "mm": MultiMesh }.
+var _batch_nodes: Dictionary = {}
+var _animating := false
 
 func _ready() -> void:
 	_build_shared_meshes()
 	_build_shared_materials()
+	set_process(false)
 
 func _build_shared_meshes() -> void:
 	_meshes["wall_wood"] = _box(Vector3(0.95, 0.72, 0.86) * BUILDING_SCALE)
@@ -205,76 +230,389 @@ func _make_material(color: Color) -> StandardMaterial3D:
 	material.roughness = 0.9
 	return material
 
-## Rebuilds every city from the current territory regions. Called at level
-## start and after every capture (the loop the tower belonged to may have
-## formed, merged, or broken, so the city layout genuinely changes).
+## Animated city update from the current territory regions. Unchanged cities
+## stay static; newly formed / captured cities grow building-by-building in a
+## wave from the city centre, while cities that disappear shrink back into the
+## ground instead of popping away in a single frame.
 func build(territory, towers: Array) -> void:
-	for child in get_children():
-		child.queue_free()
 	_region_building_counts.clear()
-	_batches.clear()
-
 	var all_points: Array = []
 	for tower in towers:
 		all_points.append(Vector2(tower.world_position.x, tower.world_position.z))
 
+	var old_by_key: Dictionary = {}
+	for old_building in _buildings:
+		old_by_key[str(old_building["key"])] = old_building
+
+	var new_buildings: Array[Dictionary] = []
+	var new_keys: Dictionary = {}
 	for region in territory.get_regions():
-		var owner_type: int = region["owner"]
-		var region_id: int = region["id"]
-		var population: int = region["population"]
+		var owner_type: int = int(region["owner"])
+		var region_id: int = int(region["id"])
 		var polygon: PackedVector2Array = region["polygon"]
 		if polygon.size() < 3:
+			_region_building_counts[region_id] = 0
 			continue
+		var fit: Dictionary = _polygon_fit(polygon)
+		var rkey: String = _region_key(owner_type, region["tower_ids"])
+		var centroid: Vector2 = region["centroid"]
+		var placed_list: Array[Dictionary] = _place_region_buildings(region, fit, all_points, rkey)
+		for idx in placed_list.size():
+			var b: Dictionary = placed_list[idx]
+			var key: String = str(b["key"])
+			new_keys[key] = true
+			if old_by_key.has(key):
+				var existing: Dictionary = old_by_key[key]
+				# Reuse placement and let any in-progress animation continue.
+				existing["parts"] = b["parts"]
+				existing["ground"] = b["ground"]
+				existing["owner"] = owner_type
+				new_buildings.append(existing)
+			else:
+				var ground: Vector3 = b["ground"]
+				var dist: float = Vector2(ground.x - centroid.x, ground.z - centroid.y).length()
+				b["state"] = "growing"
+				b["elapsed"] = 0.0
+				b["delay"] = 0.05 + clampf(dist * WAVE_DELAY_PER_UNIT, 0.0, MAX_WAVE_DELAY) + float(idx % 3) * 0.03
+				b["duration"] = GROW_DURATION
+				b["scale"] = MIN_ANIM_SCALE
+				b["slots"] = []
+				new_buildings.append(b)
+		_region_building_counts[region_id] = placed_list.size()
 
-		# Density from population (itself derived from enclosed area): a
-		# small enclosure is a hamlet, a big one is a busy town.
-		var count := int(clampf(roundf(float(population) / 9.0), 3.0, 30.0))
-		var rng := RandomNumberGenerator.new()
-		# Seed from the region's own tower ids (sorted) so a city's layout
-		# stays identical across rebuilds as long as its loop is unchanged,
-		# even when other regions appear or disappear elsewhere on the map.
-		var seed_ids: Array = region["tower_ids"].duplicate()
-		seed_ids.sort()
-		var seed_value := 421
-		for tower_id in seed_ids:
-			seed_value = seed_value * 31 + int(tower_id) * 7919
-		rng.seed = seed_value
-		var placed: Array = []
-		var attempts := 0
-		var town_hall_placed := false
-		var windmill_placed := false
-		var market_placed := false
-		while placed.size() < count and attempts < count * 90:
-			attempts += 1
-			var point := _random_point_in_polygon(rng, polygon)
-			if point == Vector2.INF:
-				continue
-			if not _inside_with_margin(polygon, point, EDGE_MARGIN):
-				continue
-			if _too_close_to_any(point, all_points, MIN_TOWER_DISTANCE):
-				continue
-			var building_type := _choose_type(rng, population, town_hall_placed, windmill_placed, market_placed)
-			# Wider structures need more empty ground around them.
-			var clearance := _clearance_for_type(building_type)
-			if _too_close_to_any(point, placed, clearance):
-				continue
-			match building_type:
-				TYPE_TOWN_HALL:
-					town_hall_placed = true
-				TYPE_WINDMILL:
-					windmill_placed = true
-				TYPE_MARKET:
-					market_placed = true
-			placed.append(point)
-			_add_building(point, rng, building_type, owner_type)
-		_region_building_counts[region_id] = placed.size()
+	# Buildings whose city broke/merged/changed owner fade out smoothly.
+	for old_building in _buildings:
+		if new_keys.has(str(old_building["key"])):
+			continue
+		old_building["state"] = "fading"
+		old_building["fade"] = 0.0
+		old_building["start_scale"] = maxf(float(old_building.get("scale", 1.0)), 0.02)
+		if not old_building.has("slots"):
+			old_building["slots"] = []
+		_fading.append(old_building)
+
+	_buildings = new_buildings
 	_flush_batches()
 
+	_animating = false
+	for b in _buildings:
+		if str(b.get("state", "static")) == "growing":
+			_animating = true
+			break
+	if not _fading.is_empty():
+		_animating = true
+	set_process(_animating)
+
+func _process(delta: float) -> void:
+	if not _animating:
+		set_process(false)
+		return
+	var still := false
+	for b in _buildings:
+		if str(b.get("state", "static")) != "growing":
+			continue
+		b["elapsed"] = float(b["elapsed"]) + delta
+		var t: float = clampf((float(b["elapsed"]) - float(b.get("delay", 0.0))) / maxf(float(b.get("duration", GROW_DURATION)), 0.001), 0.0, 1.0)
+		if t >= 1.0:
+			b["state"] = "static"
+			b["scale"] = 1.0
+			_apply_building_scale(b, 1.0)
+		else:
+			var s: float = maxf(MIN_ANIM_SCALE, _ease_out_back(t))
+			b["scale"] = s
+			_apply_building_scale(b, s)
+			still = true
+	if not _fading.is_empty():
+		var i: int = _fading.size() - 1
+		while i >= 0:
+			var fb: Dictionary = _fading[i]
+			fb["fade"] = float(fb.get("fade", 0.0)) + delta / FADE_DURATION
+			var ft: float = clampf(float(fb["fade"]), 0.0, 1.0)
+			var inv: float = 1.0 - ft
+			var fs: float = maxf(MIN_ANIM_SCALE, float(fb.get("start_scale", 1.0)) * inv * inv)
+			fb["scale"] = fs
+			_apply_building_scale(fb, fs)
+			if ft >= 1.0:
+				_fading.remove_at(i)
+			else:
+				still = true
+			i -= 1
+	if not still:
+		_animating = false
+		set_process(false)
+
+func _region_key(owner_type: int, tower_ids: Array) -> String:
+	var ids: Array = tower_ids.duplicate()
+	ids.sort()
+	return "%d:%s" % [owner_type, str(ids)]
+
+func _target_building_count(population: int) -> int:
+	return int(clampf(roundf(float(population) / 9.0), 3.0, 30.0))
+
+func _place_region_buildings(region: Dictionary, fit: Dictionary, all_points: Array, rkey: String) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	var polygon: PackedVector2Array = region["polygon"]
+	if polygon.size() < 3:
+		return out
+	var owner_type: int = int(region["owner"])
+	var population: int = int(region["population"])
+	var inradius: float = float(fit.get("inradius", 0.0))
+	var rng := RandomNumberGenerator.new()
+	# Seed from the region's own tower ids (sorted) so a city's layout stays
+	# identical across rebuilds as long as its loop is unchanged, even when
+	# other regions appear or disappear elsewhere on the map.
+	var seed_ids: Array = region["tower_ids"].duplicate()
+	seed_ids.sort()
+	var seed_value := 421
+	for tower_id in seed_ids:
+		seed_value = seed_value * 31 + int(tower_id) * 7919
+	rng.seed = seed_value
+
+	# Adapt building size to the region's inscribed circle. Normal cities keep
+	# full scale; thin/narrow triangles get miniature buildings instead of none.
+	var base_size: float = clampf(inradius / 2.6, 0.22, 1.0)
+	var fit_cap: float = (inradius * 0.94) / (float(FOOT_RADIUS[TYPE_WOOD_HOUSE]) * FOOT_SCALE_VARIATION_MAX)
+	var size_mul: float = clampf(minf(base_size, fit_cap), MIN_BUILD_SCALE, 1.0)
+	var count: int = _target_building_count(population)
+	var placed: Array = []
+	var attempts := 0
+	var max_attempts: int = maxi(320, count * 130)
+	var town_hall_placed := false
+	var windmill_placed := false
+	var market_placed := false
+	while placed.size() < count and attempts < max_attempts:
+		attempts += 1
+		var point := _random_point_in_polygon(rng, polygon)
+		if point == Vector2.INF:
+			continue
+		var building_type: int = _choose_type(rng, population, town_hall_placed, windmill_placed, market_placed, inradius, size_mul)
+		var foot_r: float = float(FOOT_RADIUS[building_type]) * size_mul * FOOT_SCALE_VARIATION_MAX
+		var edge_margin: float = maxf(maxf(EDGE_MARGIN * size_mul, 0.01), foot_r)
+		if not _inside_with_margin(polygon, point, edge_margin):
+			continue
+		var compact_tower_clear: float = foot_r * 0.9 + 0.4 * size_mul + 0.12
+		var tower_clear: float = lerpf(compact_tower_clear, MIN_TOWER_DISTANCE, smoothstep(0.55, 1.0, size_mul))
+		if _too_close_to_any(point, all_points, tower_clear):
+			continue
+		# Wider structures need more empty ground around them.
+		var clearance: float = maxf(_clearance_for_type(building_type) * size_mul, foot_r * 0.8)
+		if _too_close_to_any(point, placed, clearance):
+			continue
+		match building_type:
+			TYPE_TOWN_HALL:
+				town_hall_placed = true
+			TYPE_WINDMILL:
+				windmill_placed = true
+			TYPE_MARKET:
+				market_placed = true
+		placed.append(point)
+		out.append(_make_building(rkey, out.size(), owner_type, point, building_type, rng, size_mul))
+
+	# Deterministic grid fill for small/thin regions where random sampling only
+	# found part of the expected houses.
+	if out.size() < count:
+		_grid_fill_buildings(out, placed, count, polygon, all_points, owner_type, size_mul, rkey, rng)
+
+	# Guaranteed fallback for degenerate slivers: always place at least one
+	# miniature hut so a valid enclosed region never looks city-less.
+	if out.is_empty():
+		_fallback_single_building(out, polygon, fit, all_points, owner_type, size_mul, rkey, rng)
+	return out
+
+func _grid_fill_buildings(out: Array[Dictionary], placed: Array, count: int, polygon: PackedVector2Array, all_points: Array, owner_type: int, size_mul: float, rkey: String, rng: RandomNumberGenerator) -> void:
+	if placed.size() >= count:
+		return
+	var min_x := INF
+	var max_x := -INF
+	var min_y := INF
+	var max_y := -INF
+	for p in polygon:
+		min_x = minf(min_x, p.x)
+		max_x = maxf(max_x, p.x)
+		min_y = minf(min_y, p.y)
+		max_y = maxf(max_y, p.y)
+	var candidates: Array = []
+	var steps := 25
+	for gy in steps:
+		var ty: float = float(gy) / float(steps - 1)
+		for gx in steps:
+			var tx: float = float(gx) / float(steps - 1)
+			var gp := Vector2(lerpf(min_x, max_x, tx), lerpf(min_y, max_y, ty))
+			if not _point_in_polygon(polygon, gp):
+				continue
+			candidates.append({"point": gp, "edge": _distance_to_polygon_edges(polygon, gp)})
+	if candidates.is_empty():
+		return
+	var type_cycle := [TYPE_WOOD_HOUSE, TYPE_STONE_HOUSE, TYPE_WOOD_HOUSE, TYPE_WELL]
+	while out.size() < count:
+		var wanted_type: int = int(type_cycle[out.size() % type_cycle.size()])
+		var try_types: Array = [wanted_type]
+		if wanted_type != TYPE_WOOD_HOUSE:
+			try_types.append(TYPE_WOOD_HOUSE)
+		var placed_ok := false
+		for try_type in try_types:
+			var foot_r: float = float(FOOT_RADIUS[int(try_type)]) * size_mul * FOOT_SCALE_VARIATION_MAX
+			var edge_margin: float = maxf(maxf(EDGE_MARGIN * size_mul, 0.01), foot_r)
+			var compact_tower_clear: float = foot_r * 0.9 + 0.4 * size_mul + 0.12
+			var tower_clear: float = lerpf(compact_tower_clear, MIN_TOWER_DISTANCE, smoothstep(0.55, 1.0, size_mul))
+			var clearance: float = maxf(_clearance_for_type(int(try_type)) * size_mul, foot_r * 0.8)
+			var best_pt := Vector2.INF
+			var best_score := -INF
+			for cand in candidates:
+				var gp: Vector2 = cand["point"]
+				var ed: float = float(cand["edge"])
+				if ed < edge_margin:
+					continue
+				if _too_close_to_any(gp, all_points, tower_clear):
+					continue
+				if _too_close_to_any(gp, placed, clearance):
+					continue
+				var spacing: float = _nearest_distance(gp, placed)
+				if spacing == INF:
+					spacing = 0.0
+				var score: float = spacing + ed * 0.5
+				if score > best_score:
+					best_score = score
+					best_pt = gp
+			if best_pt != Vector2.INF:
+				placed.append(best_pt)
+				out.append(_make_building(rkey, out.size(), owner_type, best_pt, int(try_type), rng, size_mul))
+				placed_ok = true
+				break
+		if not placed_ok:
+			break
+
+func _fallback_single_building(out: Array[Dictionary], polygon: PackedVector2Array, fit: Dictionary, all_points: Array, owner_type: int, size_mul: float, rkey: String, rng: RandomNumberGenerator) -> void:
+	var best_pt: Vector2 = fit.get("center", Vector2.ZERO)
+	var best_score := -INF
+	var min_x := INF
+	var max_x := -INF
+	var min_y := INF
+	var max_y := -INF
+	for p in polygon:
+		min_x = minf(min_x, p.x)
+		max_x = maxf(max_x, p.x)
+		min_y = minf(min_y, p.y)
+		max_y = maxf(max_y, p.y)
+	var steps := 29
+	for gy in steps:
+		var ty: float = float(gy) / float(steps - 1)
+		for gx in steps:
+			var tx: float = float(gx) / float(steps - 1)
+			var gp := Vector2(lerpf(min_x, max_x, tx), lerpf(min_y, max_y, ty))
+			if not _point_in_polygon(polygon, gp):
+				continue
+			var ed: float = _distance_to_polygon_edges(polygon, gp)
+			var td: float = _nearest_distance(gp, all_points)
+			var score: float = minf(ed, td * 0.6)
+			if score > best_score:
+				best_score = score
+				best_pt = gp
+	var fb_type := TYPE_WOOD_HOUSE
+	var foot_r: float = float(FOOT_RADIUS[fb_type]) * FOOT_SCALE_VARIATION_MAX
+	var fb_scale: float = minf(size_mul, maxf(MIN_BUILD_SCALE, (maxf(best_score, 0.0) * 0.95) / foot_r))
+	out.append(_make_building(rkey, out.size(), owner_type, best_pt, fb_type, rng, fb_scale))
+
+func _make_building(rkey: String, index: int, owner_type: int, point: Vector2, building_type: int, rng: RandomNumberGenerator, size_mul: float) -> Dictionary:
+	var parts: Array = []
+	_add_building(point, rng, building_type, owner_type, size_mul, parts)
+	return {
+		"key": "%s#%d" % [rkey, index],
+		"owner": owner_type,
+		"ground": Vector3(point.x, 0.0, point.y),
+		"parts": parts,
+		"state": "static",
+		"elapsed": 0.0,
+		"delay": 0.0,
+		"duration": GROW_DURATION,
+		"scale": 1.0,
+		"slots": [],
+		"fade": 0.0,
+		"start_scale": 1.0,
+	}
+
+func _polygon_fit(polygon: PackedVector2Array) -> Dictionary:
+	var min_x := INF
+	var max_x := -INF
+	var min_y := INF
+	var max_y := -INF
+	var center := Vector2.ZERO
+	for p in polygon:
+		min_x = minf(min_x, p.x)
+		max_x = maxf(max_x, p.x)
+		min_y = minf(min_y, p.y)
+		max_y = maxf(max_y, p.y)
+		center += p
+	center /= float(maxi(polygon.size(), 1))
+	var best_point := center
+	var best_dist := -1.0
+	if _point_in_polygon(polygon, center):
+		best_dist = _distance_to_polygon_edges(polygon, center)
+		best_point = center
+	var steps := 19
+	for gy in steps:
+		var ty: float = float(gy) / float(steps - 1)
+		for gx in steps:
+			var tx: float = float(gx) / float(steps - 1)
+			var gp := Vector2(lerpf(min_x, max_x, tx), lerpf(min_y, max_y, ty))
+			if not _point_in_polygon(polygon, gp):
+				continue
+			var d: float = _distance_to_polygon_edges(polygon, gp)
+			if d > best_dist:
+				best_dist = d
+				best_point = gp
+	var fit_rng := RandomNumberGenerator.new()
+	fit_rng.seed = 20260614 + polygon.size() * 977 + int(absf(min_x * 13.0 + min_y * 7.0 + max_x * 3.0))
+	for _i in 80:
+		var rp := _random_point_in_polygon(fit_rng, polygon)
+		if rp == Vector2.INF:
+			continue
+		var rd: float = _distance_to_polygon_edges(polygon, rp)
+		if rd > best_dist:
+			best_dist = rd
+			best_point = rp
+	if best_dist < 0.0:
+		best_dist = 0.0
+		best_point = center
+	return {"center": best_point, "inradius": best_dist}
+
+func _distance_to_polygon_edges(polygon: PackedVector2Array, point: Vector2) -> float:
+	var count := polygon.size()
+	var best := INF
+	for i in count:
+		var d := _point_segment_distance(point, polygon[i], polygon[(i + 1) % count])
+		if d < best:
+			best = d
+	return best
+
+func _nearest_distance(point: Vector2, points: Array) -> float:
+	var best := INF
+	for other in points:
+		var d := point.distance_to(other as Vector2)
+		if d < best:
+			best = d
+	return best
+
 func _flush_batches() -> void:
-	for key in _batches.keys():
-		var entry: Dictionary = _batches[key]
-		var xforms: Array = entry["xforms"]
-		if xforms.is_empty():
+	for child in get_children():
+		remove_child(child)
+		child.queue_free()
+	_batch_nodes.clear()
+	for b in _buildings:
+		if not b.has("slots"):
+			b["slots"] = []
+		(b["slots"] as Array).clear()
+	for b in _fading:
+		if not b.has("slots"):
+			b["slots"] = []
+		(b["slots"] as Array).clear()
+	var grouped: Dictionary = {}
+	_append_building_parts(grouped, _buildings)
+	_append_building_parts(grouped, _fading)
+	for key in grouped.keys():
+		var entry: Dictionary = grouped[key]
+		var items: Array = entry["items"]
+		if items.is_empty():
 			continue
 		var owner_type: int = int(entry["owner"])
 		var role: String = str(entry["role"])
@@ -283,15 +621,65 @@ func _flush_batches() -> void:
 		multimesh.use_colors = false
 		multimesh.use_custom_data = false
 		multimesh.mesh = _meshes[role]
-		multimesh.instance_count = xforms.size()
-		for i in xforms.size():
-			multimesh.set_instance_transform(i, xforms[i] as Transform3D)
+		multimesh.instance_count = items.size()
 		var instance := MultiMeshInstance3D.new()
 		instance.name = "CityParts_%d_%s" % [owner_type, role]
 		instance.multimesh = multimesh
 		instance.material_override = (_materials[owner_type] as Dictionary)[role]
 		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(instance)
+		_batch_nodes[key] = {"node": instance, "mm": multimesh}
+		for i in items.size():
+			var item: Dictionary = items[i]
+			var b: Dictionary = item["building"]
+			var base_xf: Transform3D = item["base"]
+			(b["slots"] as Array).append({"key": key, "index": i, "base": base_xf})
+			var s: float = _current_building_scale(b)
+			multimesh.set_instance_transform(i, _scaled_part_xform(base_xf, b["ground"], s))
+
+func _append_building_parts(grouped: Dictionary, list: Array) -> void:
+	for b in list:
+		var owner_type: int = int(b["owner"])
+		for part in b["parts"]:
+			var role: String = str(part["role"])
+			var key := "%d|%s" % [owner_type, role]
+			if not grouped.has(key):
+				grouped[key] = {"owner": owner_type, "role": role, "items": []}
+			(grouped[key] as Dictionary)["items"].append({"building": b, "base": part["xform"]})
+
+func _scaled_part_xform(base_xf: Transform3D, ground: Vector3, s: float) -> Transform3D:
+	var scaled := maxf(s, MIN_ANIM_SCALE)
+	var new_origin: Vector3 = ground + (base_xf.origin - ground) * scaled
+	var new_basis: Basis = base_xf.basis.scaled(Vector3.ONE * scaled)
+	return Transform3D(new_basis, new_origin)
+
+func _current_building_scale(b: Dictionary) -> float:
+	var state: String = str(b.get("state", "static"))
+	if state == "growing":
+		var t: float = clampf((float(b.get("elapsed", 0.0)) - float(b.get("delay", 0.0))) / maxf(float(b.get("duration", GROW_DURATION)), 0.001), 0.0, 1.0)
+		if t <= 0.0:
+			return MIN_ANIM_SCALE
+		return maxf(MIN_ANIM_SCALE, _ease_out_back(t))
+	if state == "fading":
+		var inv: float = 1.0 - clampf(float(b.get("fade", 0.0)), 0.0, 1.0)
+		return maxf(MIN_ANIM_SCALE, float(b.get("start_scale", 1.0)) * inv * inv)
+	return 1.0
+
+func _apply_building_scale(b: Dictionary, s: float) -> void:
+	if not b.has("slots"):
+		return
+	var ground: Vector3 = b["ground"]
+	for slot in b["slots"]:
+		var key: String = str(slot["key"])
+		if not _batch_nodes.has(key):
+			continue
+		var mm: MultiMesh = _batch_nodes[key]["mm"]
+		var base_xf: Transform3D = slot["base"]
+		mm.set_instance_transform(int(slot["index"]), _scaled_part_xform(base_xf, ground, s))
+
+static func _ease_out_back(t: float) -> float:
+	var u: float = t - 1.0
+	return 1.0 + 2.2 * u * u * u + 1.2 * u * u
 
 func _clearance_for_type(building_type: int) -> float:
 	match building_type:
@@ -308,7 +696,16 @@ func _clearance_for_type(building_type: int) -> float:
 		_:
 			return MIN_BUILDING_DISTANCE
 
-func _choose_type(rng: RandomNumberGenerator, population: int, town_hall: bool, windmill: bool, market: bool) -> int:
+func _choose_type(rng: RandomNumberGenerator, population: int, town_hall: bool, windmill: bool, market: bool, inradius: float = 999.0, size_mul: float = 1.0) -> int:
+	# Cramped/thin regions prefer compact houses and wells so the expected
+	# number of buildings actually fits inside the enclosed land.
+	if inradius < 1.75 or size_mul < 0.62:
+		var compact_roll := rng.randf()
+		if compact_roll < 0.55:
+			return TYPE_WOOD_HOUSE
+		if compact_roll < 0.82:
+			return TYPE_STONE_HOUSE
+		return TYPE_WELL
 	# Prized buildings first (one each in larger towns), then a natural mix
 	# of houses and an occasional farm/well/market.
 	if not town_hall and population >= 200 and rng.randf() < 0.5:
@@ -328,85 +725,83 @@ func _choose_type(rng: RandomNumberGenerator, population: int, town_hall: bool, 
 		return TYPE_MARKET
 	return TYPE_WOOD_HOUSE
 
-func _add_building(point: Vector2, rng: RandomNumberGenerator, building_type: int, owner_type: int) -> void:
+func _add_building(point: Vector2, rng: RandomNumberGenerator, building_type: int, owner_type: int, size_mul: float, parts: Array) -> void:
 	var rotation_y: float = float(rng.randi_range(0, 3)) * (PI * 0.5)
-	var root := Transform3D(Basis(Vector3.UP, rotation_y), Vector3(point.x, 0.0, point.y))
+	var root_basis: Basis = Basis(Vector3.UP, rotation_y).scaled(Vector3.ONE * maxf(size_mul, MIN_BUILD_SCALE))
+	var root := Transform3D(root_basis, Vector3(point.x, 0.0, point.y))
 	var scale_variation: float = rng.randf_range(0.9, 1.12)
 
 	match building_type:
 		TYPE_WOOD_HOUSE:
 			var wall_h := 0.72 * BUILDING_SCALE
-			_add_part(root, "wall_wood", Vector3(0, wall_h * 0.5, 0), scale_variation, owner_type)
-			_add_part(root, "roof_house", Vector3(0, wall_h + 0.62 * BUILDING_SCALE * 0.5, 0), scale_variation, owner_type)
-			_add_door_and_windows(root, owner_type, Vector3(1.0, 0, 0), wall_h, 0.72)
+			_add_part(root, "wall_wood", Vector3(0, wall_h * 0.5, 0), scale_variation, parts)
+			_add_part(root, "roof_house", Vector3(0, wall_h + 0.62 * BUILDING_SCALE * 0.5, 0), scale_variation, parts)
+			_add_door_and_windows(root, Vector3(1.0, 0, 0), wall_h, 0.72, parts)
 			if rng.randf() < 0.35:
-				_add_part(root, "chimney", Vector3(0.3, wall_h + 0.3, -0.2), 1.0, owner_type)
+				_add_part(root, "chimney", Vector3(0.3, wall_h + 0.3, -0.2), 1.0, parts)
 		TYPE_STONE_HOUSE:
 			var wall_h := 0.66 * BUILDING_SCALE
-			_add_part(root, "wall_stone", Vector3(0, wall_h * 0.5, 0), scale_variation, owner_type)
-			_add_part(root, "roof_house", Vector3(0, wall_h + 0.62 * BUILDING_SCALE * 0.5, 0), scale_variation, owner_type)
-			_add_door_and_windows(root, owner_type, Vector3(1.0, 0, 0), wall_h, 0.74)
+			_add_part(root, "wall_stone", Vector3(0, wall_h * 0.5, 0), scale_variation, parts)
+			_add_part(root, "roof_house", Vector3(0, wall_h + 0.62 * BUILDING_SCALE * 0.5, 0), scale_variation, parts)
+			_add_door_and_windows(root, Vector3(1.0, 0, 0), wall_h, 0.74, parts)
 		TYPE_TOWN_HALL:
 			var wall_h := 0.9 * BUILDING_SCALE
-			_add_part(root, "hall_wall", Vector3(0, wall_h * 0.5, 0), 1.0, owner_type)
-			_add_part(root, "roof_hall", Vector3(0, wall_h + 0.85 * BUILDING_SCALE * 0.5, 0), 1.0, owner_type)
-			_add_part(root, "tower_wall", Vector3(1.15, 1.3 * BUILDING_SCALE * 0.5, 1.15), 0.85, owner_type)
-			_add_part(root, "roof_tower", Vector3(1.15, 1.3 * BUILDING_SCALE * 0.85 + 0.9 * BUILDING_SCALE * 0.5, 1.15), 0.85, owner_type)
-			_add_door_and_windows(root, owner_type, Vector3(1.0, 0, 0), wall_h, 1.2)
+			_add_part(root, "hall_wall", Vector3(0, wall_h * 0.5, 0), 1.0, parts)
+			_add_part(root, "roof_hall", Vector3(0, wall_h + 0.85 * BUILDING_SCALE * 0.5, 0), 1.0, parts)
+			_add_part(root, "tower_wall", Vector3(1.15, 1.3 * BUILDING_SCALE * 0.5, 1.15), 0.85, parts)
+			_add_part(root, "roof_tower", Vector3(1.15, 1.3 * BUILDING_SCALE * 0.85 + 0.9 * BUILDING_SCALE * 0.5, 1.15), 0.85, parts)
+			_add_door_and_windows(root, Vector3(1.0, 0, 0), wall_h, 1.2, parts)
 		TYPE_MARKET:
 			var base_h := 0.18 * BUILDING_SCALE
 			var post_h := 1.0 * BUILDING_SCALE
-			_add_part(root, "market_base", Vector3(0, base_h * 0.5, 0), 1.0, owner_type)
+			_add_part(root, "market_base", Vector3(0, base_h * 0.5, 0), 1.0, parts)
 			for corner in [Vector3(-0.48, 0, -0.38), Vector3(0.48, 0, -0.38), Vector3(-0.48, 0, 0.38), Vector3(0.48, 0, 0.38)]:
-				_add_part(root, "market_post", Vector3(corner.x * BUILDING_SCALE, post_h * 0.5, corner.z * BUILDING_SCALE), 1.0, owner_type)
-			_add_part(root, "market_awning", Vector3(0, post_h + 0.24 * BUILDING_SCALE * 0.5, 0), 1.0, owner_type)
+				_add_part(root, "market_post", Vector3(corner.x * BUILDING_SCALE, post_h * 0.5, corner.z * BUILDING_SCALE), 1.0, parts)
+			_add_part(root, "market_awning", Vector3(0, post_h + 0.24 * BUILDING_SCALE * 0.5, 0), 1.0, parts)
 			if rng.randf() < 0.6:
-				_add_part(root, "barrel", Vector3(-0.25, 0.13 * BUILDING_SCALE, 0.15), 1.0, owner_type)
+				_add_part(root, "barrel", Vector3(-0.25, 0.13 * BUILDING_SCALE, 0.15), 1.0, parts)
 		TYPE_FARM:
-			_add_part(root, "farm_soil", Vector3(0, 0.076, 0), 1.0, owner_type)
+			_add_part(root, "farm_soil", Vector3(0, 0.076, 0), 1.0, parts)
 			for row in 4:
 				var x := (-0.6 + row * 0.4) * BUILDING_SCALE
 				for patch in 3:
 					var z := (-0.6 + patch * 0.6) * BUILDING_SCALE
-					_add_part(root, "farm_crop_row", Vector3(x, 0.2, z), 1.0, owner_type)
+					_add_part(root, "farm_crop_row", Vector3(x, 0.2, z), 1.0, parts)
 			for corner in [Vector3(-1.4, 0, -1.1), Vector3(1.4, 0, -1.1), Vector3(-1.4, 0, 1.1), Vector3(1.4, 0, 1.1)]:
-				_add_part(root, "farm_fence_post", Vector3(corner.x, 0.19, corner.z), 1.0, owner_type)
+				_add_part(root, "farm_fence_post", Vector3(corner.x, 0.19, corner.z), 1.0, parts)
 		TYPE_WELL:
 			var base_h := 0.36 * BUILDING_SCALE
 			var post_h := 0.7 * BUILDING_SCALE
-			_add_part(root, "well_base", Vector3(0, base_h * 0.5, 0), 1.0, owner_type)
-			_add_part(root, "well_post", Vector3(0.3 * BUILDING_SCALE, post_h * 0.5, 0), 1.0, owner_type)
-			_add_part(root, "well_post", Vector3(-0.3 * BUILDING_SCALE, post_h * 0.5, 0), 1.0, owner_type)
-			_add_part(root, "well_roof", Vector3(0, post_h + 0.3 * BUILDING_SCALE * 0.5, 0), 1.0, owner_type)
+			_add_part(root, "well_base", Vector3(0, base_h * 0.5, 0), 1.0, parts)
+			_add_part(root, "well_post", Vector3(0.3 * BUILDING_SCALE, post_h * 0.5, 0), 1.0, parts)
+			_add_part(root, "well_post", Vector3(-0.3 * BUILDING_SCALE, post_h * 0.5, 0), 1.0, parts)
+			_add_part(root, "well_roof", Vector3(0, post_h + 0.3 * BUILDING_SCALE * 0.5, 0), 1.0, parts)
 		TYPE_WINDMILL:
 			var tower_h := 1.3 * BUILDING_SCALE
-			_add_part(root, "windmill_tower", Vector3(0, tower_h * 0.5, 0), 1.0, owner_type)
-			_add_part(root, "windmill_roof", Vector3(0, tower_h + 0.55 * BUILDING_SCALE * 0.5, 0), 1.0, owner_type)
-			_add_windmill_blades(root, owner_type, tower_h)
+			_add_part(root, "windmill_tower", Vector3(0, tower_h * 0.5, 0), 1.0, parts)
+			_add_part(root, "windmill_roof", Vector3(0, tower_h + 0.55 * BUILDING_SCALE * 0.5, 0), 1.0, parts)
+			_add_windmill_blades(root, tower_h, parts)
 
-func _add_part(root: Transform3D, role: String, offset: Vector3, scale_factor: float, owner_type: int) -> void:
-	_record_part(owner_type, role, root * Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * scale_factor), offset))
+func _add_part(root: Transform3D, role: String, offset: Vector3, scale_factor: float, parts: Array) -> void:
+	_record_part(role, root * Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * scale_factor), offset), parts)
 
-func _record_part(owner_type: int, role: String, xform: Transform3D) -> void:
-	var key := "%d|%s" % [owner_type, role]
-	if not _batches.has(key):
-		_batches[key] = {"owner": owner_type, "role": role, "xforms": []}
-	(_batches[key] as Dictionary)["xforms"].append(xform)
+func _record_part(role: String, xform: Transform3D, parts: Array) -> void:
+	parts.append({"role": role, "xform": xform})
 
-func _add_door_and_windows(root: Transform3D, owner_type: int, forward: Vector3, wall_height: float, wall_offset: float) -> void:
+func _add_door_and_windows(root: Transform3D, forward: Vector3, wall_height: float, wall_offset: float, parts: Array) -> void:
 	var offset := forward * wall_offset
-	_add_part(root, "door", Vector3(offset.x, 0.42 * BUILDING_SCALE * 0.5, offset.z), 1.0, owner_type)
+	_add_part(root, "door", Vector3(offset.x, 0.42 * BUILDING_SCALE * 0.5, offset.z), 1.0, parts)
 	var side := Vector3(forward.z, 0, -forward.x) * 0.32
-	_add_part(root, "window", Vector3(offset.x + side.x, wall_height * 0.62, offset.z + side.z), 1.0, owner_type)
-	_add_part(root, "window", Vector3(offset.x - side.x, wall_height * 0.62, offset.z - side.z), 1.0, owner_type)
+	_add_part(root, "window", Vector3(offset.x + side.x, wall_height * 0.62, offset.z + side.z), 1.0, parts)
+	_add_part(root, "window", Vector3(offset.x - side.x, wall_height * 0.62, offset.z - side.z), 1.0, parts)
 
-func _add_windmill_blades(root: Transform3D, owner_type: int, tower_h: float) -> void:
+func _add_windmill_blades(root: Transform3D, tower_h: float, parts: Array) -> void:
 	var hub_pos := Vector3(0, tower_h * 0.78, 0.42 * BUILDING_SCALE)
 	var hub_base := root * Transform3D(Basis.IDENTITY, hub_pos)
-	_record_part(owner_type, "windmill_hub", hub_base * Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3.ZERO))
+	_record_part("windmill_hub", hub_base * Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3.ZERO), parts)
 	for i in 4:
 		var arm := hub_base * Transform3D(Basis(Vector3.BACK, i * PI * 0.5), Vector3.ZERO)
-		_record_part(owner_type, "windmill_blade", arm * Transform3D(Basis.IDENTITY, Vector3(0, 0.42 * BUILDING_SCALE, 0)))
+		_record_part("windmill_blade", arm * Transform3D(Basis.IDENTITY, Vector3(0, 0.42 * BUILDING_SCALE, 0)), parts)
 
 func _random_point_in_polygon(rng: RandomNumberGenerator, polygon: PackedVector2Array) -> Vector2:
 	var min_x := INF
