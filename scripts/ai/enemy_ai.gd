@@ -202,7 +202,7 @@ func _is_siege_attrition_target(target) -> bool:
 	if int(target.owner_type) != TowerData.Owner.NEUTRAL:
 		return false
 	var role: int = int(target.role)
-	return role == TowerData.Role.GATE or role == TowerData.Role.WALL_TOWER
+	return role == TowerData.Role.GATE or role == TowerData.Role.WALL_TOWER or role == TowerData.Role.VAULT or role == TowerData.Role.DRUM or role == TowerData.Role.SIGNAL
 
 ## Highest wall layer that still has no gate owned by this AI. The enemy base
 ## is at the top, so it must breach layers from high to low.

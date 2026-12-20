@@ -273,3 +273,32 @@ theme_override_constants/separation = 4
 custom_minimum_size = Vector2(0, 5)
 mouse_filter = 2
 show_percentage = false
+
+[node name="RoyalBonusCard" type="PanelContainer" parent="."]
+visible = false
+anchor_left = 0.5
+anchor_right = 0.5
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_left = -266.0
+offset_top = -84.0
+offset_right = 246.0
+offset_bottom = -16.0
+grow_horizontal = 2
+grow_vertical = 0
+mouse_filter = 2
+theme_type_variation = &"CardSlim"
+
+[node name="VBox" type="VBoxContainer" parent="RoyalBonusCard"]
+mouse_filter = 2
+theme_override_constants/separation = 4
+
+[node name="RoyalRow" type="HBoxContainer" parent="RoyalBonusCard/VBox"]
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_constants/separation = 4
+
+[node name="RelicRow" type="HBoxContainer" parent="RoyalBonusCard/VBox"]
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_constants/separation = 6

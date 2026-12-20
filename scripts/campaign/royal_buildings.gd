@@ -117,12 +117,11 @@ static func effect_text(id: String, level: int) -> String:
 		ID_BARRACKS:
 			return "Soldier production +%d%%" % effect_value(id, lvl)
 		ID_BALLISTA:
-			var soldiers: int = effect_value(id, lvl)
-			return "Destroys %d enemy %s at one tower every %ds" % [soldiers, "soldier" if soldiers == 1 else "soldiers", int(STRIKE_INTERVAL)]
+			return "Strikes the strongest tower every %ds for %d soldiers (%d in Ironwall)" % [int(STRIKE_INTERVAL), effect_value(id, lvl), effect_value(id, lvl) * 10]
 		ID_MINT:
-			return "Village coin income +%d%%" % effect_value(id, lvl)
+			return "Village income +%d%% - and +%d%% Ironwall victory coins" % [effect_value(id, lvl), effect_value(id, lvl)]
 		ID_WORKSHOP:
 			return "Army march speed +%d%%" % effect_value(id, lvl)
 		ID_CITADEL:
-			return "Tower capacity +%d" % effect_value(id, lvl)
+			return "Tower capacity +%d (+%d in Ironwall)" % [effect_value(id, lvl), effect_value(id, lvl) * 10]
 	return ""

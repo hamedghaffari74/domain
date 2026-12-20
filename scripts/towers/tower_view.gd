@@ -45,6 +45,11 @@ var _crown_tint := Color(1.0, 0.78, 0.22)
 ## Ironwall Siege: floating bronze shield/emblem above gate keeps.
 var _gate_root: Node3D = null
 var _gate_mat: StandardMaterial3D = null
+## Ironwall Siege: floating relic emblem (gold coin / war drum / signal spire).
+var _relic_root: Node3D = null
+var _relic_mat: StandardMaterial3D = null
+var _relic_role := 0
+var _relic_base_y := 5.05
 var _flash_tween: Tween = null
 const CROWN_BASE_Y := 5.15
 const GATE_MARKER_Y := 5.25
@@ -267,6 +272,13 @@ func setup(data) -> void:
 		_ensure_gate_marker()
 		_update_gate_marker_color(data.owner_type)
 		set_process(true)
+	elif role == TowerData.Role.VAULT or role == TowerData.Role.DRUM or role == TowerData.Role.SIGNAL:
+		# Reclaimable Royal Relic towers stand out with a glowing, spinning
+		# gold coin / war drum / signal crystal floating above the keep.
+		scale = Vector3(1.1, 1.1, 1.1)
+		_relic_role = role
+		_ensure_relic_marker(role)
+		set_process(true)
 	update_ownership(data.owner_type, false)
 	update_soldier_count(data.soldier_count)
 
@@ -317,6 +329,15 @@ func update_ownership(owner_type: int, animated := true) -> void:
 
 func update_soldier_count(count: int) -> void:
 	_label.text = str(count)
+	# Keep 3-4 digit Ironwall garrisons compact above crowded walls.
+	if count >= 10000:
+		_label.font_size = 96
+	elif count >= 1000:
+		_label.font_size = 108
+	elif count >= 100:
+		_label.font_size = 118
+	else:
+		_label.font_size = 128
 
 func set_highlight(on: bool, color := Color(1.0, 0.88, 0.35)) -> void:
 	if _ring == null:
@@ -500,6 +521,110 @@ func _update_gate_marker_color(owner_type: int) -> void:
 		_gate_mat.albedo_color = col
 		_gate_mat.emission = col.darkened(0.2)
 
+func _ensure_relic_marker(role: int) -> void:
+	if _relic_root != null:
+		return
+	_relic_root = Node3D.new()
+	_relic_root.name = "RelicMarker"
+	_relic_root.position = Vector3(0, _relic_base_y, 0)
+	add_child(_relic_root)
+	var color := Color(1.0, 0.82, 0.32)
+	var shape := "coin"
+	if role == TowerData.Role.DRUM:
+		color = Color(1.0, 0.46, 0.26)
+		shape = "drum"
+	elif role == TowerData.Role.SIGNAL:
+		color = Color(0.4, 0.82, 1.0)
+		shape = "signal"
+	_relic_mat = StandardMaterial3D.new()
+	_relic_mat.albedo_color = color
+	_relic_mat.roughness = 0.35
+	_relic_mat.metallic = 0.45
+	_relic_mat.emission_enabled = true
+	_relic_mat.emission = color.darkened(0.15)
+	_relic_mat.emission_energy_multiplier = 1.25
+	var dark := StandardMaterial3D.new()
+	dark.albedo_color = color.darkened(0.5)
+	dark.roughness = 0.6
+	if shape == "coin":
+		var coin := CylinderMesh.new()
+		coin.top_radius = 0.44
+		coin.bottom_radius = 0.44
+		coin.height = 0.12
+		coin.radial_segments = 14
+		var node := MeshInstance3D.new()
+		node.mesh = coin
+		node.material_override = _relic_mat
+		node.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_relic_root.add_child(node)
+		var inner := CylinderMesh.new()
+		inner.top_radius = 0.25
+		inner.bottom_radius = 0.25
+		inner.height = 0.15
+		inner.radial_segments = 10
+		var inner_node := MeshInstance3D.new()
+		inner_node.mesh = inner
+		inner_node.material_override = dark
+		inner_node.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+		inner_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_relic_root.add_child(inner_node)
+	elif shape == "drum":
+		var body := CylinderMesh.new()
+		body.top_radius = 0.42
+		body.bottom_radius = 0.42
+		body.height = 0.56
+		body.radial_segments = 12
+		var node2 := MeshInstance3D.new()
+		node2.mesh = body
+		node2.material_override = _relic_mat
+		node2.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+		node2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_relic_root.add_child(node2)
+		for side in [-0.31, 0.31]:
+			var rim := CylinderMesh.new()
+			rim.top_radius = 0.47
+			rim.bottom_radius = 0.47
+			rim.height = 0.09
+			rim.radial_segments = 12
+			var rim_node := MeshInstance3D.new()
+			rim_node.mesh = rim
+			rim_node.material_override = _relic_mat
+			rim_node.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+			rim_node.position = Vector3(0, 0, side)
+			rim_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_relic_root.add_child(rim_node)
+	else:
+		var up := CylinderMesh.new()
+		up.top_radius = 0.03
+		up.bottom_radius = 0.34
+		up.height = 0.52
+		up.radial_segments = 6
+		var up_node := MeshInstance3D.new()
+		up_node.mesh = up
+		up_node.material_override = _relic_mat
+		up_node.position = Vector3(0, 0.22, 0)
+		up_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_relic_root.add_child(up_node)
+		var down_node := MeshInstance3D.new()
+		down_node.mesh = up
+		down_node.material_override = _relic_mat
+		down_node.position = Vector3(0, -0.22, 0)
+		down_node.rotation = Vector3(PI, 0, 0)
+		down_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_relic_root.add_child(down_node)
+		var halo := TorusMesh.new()
+		halo.inner_radius = 0.5
+		halo.outer_radius = 0.58
+		halo.rings = 12
+		halo.ring_segments = 5
+		var halo_node := MeshInstance3D.new()
+		halo_node.mesh = halo
+		halo_node.material_override = _relic_mat
+		halo_node.rotation = Vector3(PI * 0.5, 0, 0)
+		halo_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_relic_root.add_child(halo_node)
+
 ## Only runs while a model with a "Spin" node (gems, light beams) is shown
 ## or while a floating objective marker is active.
 func _process(delta: float) -> void:
@@ -511,6 +636,11 @@ func _process(delta: float) -> void:
 	if _gate_root != null:
 		_gate_root.rotate_y(delta * 0.8)
 		_gate_root.position.y = GATE_MARKER_Y + sin(Time.get_ticks_msec() * 0.0032 + 1.4) * 0.07
+	if _relic_root != null:
+		_relic_root.rotate_y(delta * 0.9)
+		_relic_root.position.y = _relic_base_y + sin(Time.get_ticks_msec() * 0.004 + 2.1) * 0.12
+		if _relic_mat != null:
+			_relic_mat.emission_energy_multiplier = 1.2 + 0.45 * sin(Time.get_ticks_msec() * 0.005)
 
 func color_for_owner(owner_type: int) -> Color:
 	return TeamColors.for_owner(owner_type)

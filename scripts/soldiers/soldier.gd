@@ -14,6 +14,8 @@ var speed := 6.5
 var facing := 0.0
 ## Advances while marching so the batched visual can bob/sway naturally.
 var walk_phase := 0.0
+## Stride speed for the batched walk animation (slower armies step slower).
+var walk_rate := 11.0
 var _active := false
 
 @onready var _mesh: MeshInstance3D = $Mesh
@@ -31,6 +33,7 @@ func configure(p_owner_type: int, from_position: Vector3, to_position: Vector3, 
 	target_tower_id = p_target_tower_id
 	target_position = to_position
 	speed = p_speed
+	walk_rate = clampf(speed * 3.4, 4.0, 11.0)
 	position = from_position
 	var direction := to_position - from_position
 	if direction.length_squared() > 0.000001:
@@ -61,5 +64,5 @@ func _process(delta: float) -> void:
 		return
 	var direction := to_target / distance
 	facing = atan2(direction.x, direction.z)
-	walk_phase = fmod(walk_phase + delta * 11.0, TAU)
+	walk_phase = fmod(walk_phase + delta * walk_rate, TAU)
 	position += direction * step

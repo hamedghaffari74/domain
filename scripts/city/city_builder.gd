@@ -27,6 +27,11 @@ const TowerData := preload("res://scripts/towers/tower_data.gd")
 ## Team tint colors come from the shared palette.
 const TeamColors := preload("res://scripts/core/team_colors.gd")
 const RoyalBuildings := preload("res://scripts/campaign/royal_buildings.gd")
+const RoyalShowcase := preload("res://scripts/city/royal_showcase.gd")
+## Ironwall Siege: only the player's largest enclosed region with at least this
+## area becomes the animated Royal City showcase (all owned Royal Buildings).
+const ROYAL_CITY_MIN_AREA := 30.0
+const ROYAL_SLOT_ORDER := ["citadel", "mint", "workshop", "barracks", "ballista"]
 
 ## Warm medieval building palette (walls, before team tinting).
 const WALL_WOOD := Color(0.78, 0.6, 0.4)
@@ -89,10 +94,18 @@ var _fading: Array[Dictionary] = []
 # Key "owner|role" -> { "node": MultiMeshInstance3D, "mm": MultiMesh }.
 var _batch_nodes: Dictionary = {}
 var _animating := false
+# Ironwall Siege Royal City showcase (animated hero buildings).
+var _showcase_root: Node3D
+var _showcase_buildings: Array[Dictionary] = []
+var _showcase_key := ""
+var _showcase_center := Vector2.INF
 
 func _ready() -> void:
 	_build_shared_meshes()
 	_build_shared_materials()
+	_showcase_root = Node3D.new()
+	_showcase_root.name = "RoyalShowcaseRoot"
+	add_child(_showcase_root)
 	set_process(false)
 
 func _build_shared_meshes() -> void:
@@ -312,7 +325,7 @@ func _make_material(color: Color) -> StandardMaterial3D:
 ## stay static; newly formed / captured cities grow building-by-building in a
 ## wave from the city centre, while cities that disappear shrink back into the
 ## ground instead of popping away in a single frame.
-func build(territory, towers: Array, special_types: Array = []) -> void:
+func build(territory, towers: Array, special_types: Array = [], ironwall_mode: bool = false, wall_segments: Array = []) -> void:
 	_region_building_counts.clear()
 	var owned_special: Array = []
 	for id in special_types:
@@ -322,6 +335,19 @@ func build(territory, towers: Array, special_types: Array = []) -> void:
 	var all_points: Array = []
 	for tower in towers:
 		all_points.append(Vector2(tower.world_position.x, tower.world_position.z))
+
+	if ironwall_mode:
+		# Ironwall cities are not random house clusters: the largest captured
+		# player courtyard grows a polished Royal City with every owned Royal
+		# Building as an animated landmark (no filler houses).
+		_buildings = []
+		_fading.clear()
+		_animating = false
+		set_process(false)
+		_build_ironwall_showcase(territory, owned_special, all_points, wall_segments)
+		_flush_batches()
+		return
+	_clear_showcase()
 
 	var old_by_key: Dictionary = {}
 	for old_building in _buildings:
@@ -423,6 +449,220 @@ func _process(delta: float) -> void:
 	if not still:
 		_animating = false
 		set_process(false)
+
+# --- Ironwall Royal City showcase -----------------------------------------
+
+func _build_ironwall_showcase(territory, owned_special: Array, all_points: Array, wall_segments: Array = []) -> void:
+	for region in territory.get_regions():
+		_region_building_counts[int(region["id"])] = 0
+	if owned_special.is_empty():
+		_clear_showcase()
+		return
+	var best_region: Dictionary = {}
+	var best_area := 0.0
+	for region in territory.get_regions():
+		if int(region["owner"]) != TowerData.Owner.PLAYER:
+			continue
+		var polygon_c: PackedVector2Array = region["polygon"]
+		if polygon_c.size() < 3:
+			continue
+		var area: float = float(region.get("area", 0.0))
+		if area >= ROYAL_CITY_MIN_AREA and area > best_area:
+			best_area = area
+			best_region = region
+	if best_region.is_empty():
+		_clear_showcase()
+		return
+	var key := "%s|%s" % [str(best_region.get("key", "")), ",".join(owned_special)]
+	_showcase_center = Vector2(best_region.get("centroid", Vector2.ZERO))
+	if key == _showcase_key and _showcase_root.get_child_count() > 0:
+		_region_building_counts[int(best_region["id"])] = _showcase_buildings.size()
+		return
+	_clear_showcase()
+	_showcase_key = key
+	var polygon: PackedVector2Array = best_region["polygon"]
+	var fit: Dictionary = _polygon_fit(polygon)
+	var fit_center: Vector2 = fit.get("center", best_region.get("centroid", Vector2.ZERO))
+	var inradius: float = float(fit.get("inradius", 2.5))
+	var ordered: Array = []
+	for slot_id in ROYAL_SLOT_ORDER:
+		if owned_special.has(str(slot_id)):
+			ordered.append(str(slot_id))
+	for id in owned_special:
+		if not ordered.has(str(id)):
+			ordered.append(str(id))
+	var count := ordered.size()
+	var wall_list: Array = []
+	var wall_z_lines: Array = []
+	for wall in wall_segments:
+		if wall == null:
+			continue
+		var wa: Vector2 = wall.get("start")
+		var wb: Vector2 = wall.get("end")
+		wall_list.append([wa, wb])
+		if absf(wa.y - wb.y) < 0.05:
+			wall_z_lines.append(wa.y)
+	wall_z_lines.sort()
+	var z_lines: Array = []
+	for zl in wall_z_lines:
+		if z_lines.is_empty() or absf(float(zl) - float(z_lines[z_lines.size() - 1])) > 0.1:
+			z_lines.append(zl)
+	# Royal Cities live in courtyards BETWEEN walls (behind the outer wall),
+	# never in the outer border strip behind the player's camp.
+	var candidates: Array = _royal_city_candidates(polygon, fit_center, z_lines)
+	var base_scale := clampf(inradius / 4.2, 0.32, 1.2)
+	var chosen_scale := 0.0
+	var chosen_center := Vector2.INF
+	var positions: Array = []
+	for attempt in 11:
+		var s: float = base_scale * (1.0 - 0.068 * float(attempt))
+		if s < 0.3:
+			break
+		var foot_r: float = 1.58 * s
+		var ring_r: float = foot_r * 1.72
+		var rx: float = ring_r * 1.32
+		var rz: float = ring_r * 0.86
+		var offs: Array = []
+		for i in count:
+			var angle: float = -PI * 0.5 + TAU * float(i) / float(count)
+			offs.append(Vector2(cos(angle) * rx, sin(angle) * rz))
+		var best_cand := Vector2.INF
+		var best_score := -INF
+		for cand in candidates:
+			var c: Vector2 = cand
+			var valid := true
+			var min_clear := INF
+			for off in offs:
+				var p: Vector2 = c + (off as Vector2)
+				if not _inside_with_margin(polygon, p, maxf(0.2, foot_r * 0.55)):
+					valid = false
+					break
+				if not wall_list.is_empty():
+					var wd: float = _wall_clearance(p, wall_list)
+					if wd < foot_r + 0.62:
+						valid = false
+						break
+					min_clear = minf(min_clear, wd)
+				var td: float = _nearest_distance(p, all_points)
+				if td < foot_r + 1.35:
+					valid = false
+					break
+				min_clear = minf(min_clear, td)
+			if not valid:
+				continue
+			var edge_clear: float = _distance_to_polygon_edges(polygon, c)
+			var score: float = minf(min_clear, edge_clear) - c.distance_to(fit_center) * 0.015
+			if score > best_score:
+				best_score = score
+				best_cand = c
+		if best_cand != Vector2.INF:
+			chosen_scale = s
+			chosen_center = best_cand
+			for off in offs:
+				positions.append(best_cand + (off as Vector2))
+			break
+	if positions.size() != count:
+		chosen_scale = minf(base_scale, 0.42)
+		chosen_center = fit_center
+		var foot_r2: float = 1.58 * chosen_scale
+		for i in count:
+			var angle2: float = -PI * 0.5 + TAU * float(i) / float(count)
+			positions.append(fit_center + Vector2(cos(angle2) * foot_r2 * 1.4, sin(angle2) * foot_r2 * 1.4))
+	_showcase_center = chosen_center
+	# Paved plaza under the whole Royal City (kept inside the nearest walls).
+	var plaza := MeshInstance3D.new()
+	var disc := CylinderMesh.new()
+	var wall_dist_center: float = inradius
+	if not wall_list.is_empty():
+		wall_dist_center = _wall_clearance(chosen_center, wall_list)
+	var plaza_r: float = clampf(minf(inradius * 0.92, wall_dist_center - 0.35), 1.3, 8.5)
+	disc.top_radius = plaza_r
+	disc.bottom_radius = plaza_r + 0.12
+	disc.height = 0.06
+	disc.radial_segments = 24
+	plaza.mesh = disc
+	var plaza_mat := StandardMaterial3D.new()
+	plaza_mat.albedo_color = Color(0.4, 0.36, 0.3)
+	plaza_mat.roughness = 0.95
+	plaza.material_override = plaza_mat
+	plaza.position = Vector3(chosen_center.x, 0.035, chosen_center.y)
+	plaza.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_showcase_root.add_child(plaza)
+	for i in count:
+		var id: String = str(ordered[i])
+		var lvl: int = CampaignManager.get_royal_building_level(id)
+		var factor := 1.0
+		if id == RoyalBuildings.ID_CITADEL:
+			factor = 1.1
+		elif id == RoyalBuildings.ID_BARRACKS or id == RoyalBuildings.ID_WORKSHOP:
+			factor = 0.95
+		var node: Node3D = RoyalShowcase.new()
+		_showcase_root.add_child(node)
+		var pos: Vector2 = positions[i]
+		node.call("setup", id, lvl, chosen_scale * factor, 0.08 + float(i) * 0.11, Vector3(pos.x, 0.0, pos.y))
+		_showcase_buildings.append({
+			"id": id,
+			"level": lvl,
+			"world_position": Vector3(pos.x, 0.0, pos.y),
+			"radius": 1.65 * chosen_scale * factor,
+			"height": 3.4 * chosen_scale * factor,
+			"node": node,
+		})
+	_region_building_counts[int(best_region["id"])] = _showcase_buildings.size()
+
+func _royal_city_candidates(polygon: PackedVector2Array, fit_center: Vector2, wall_z_lines: Array = []) -> Array:
+	var out: Array = []
+	var z_min := -INF
+	var z_max := INF
+	if wall_z_lines.size() >= 2:
+		var sorted_z: Array = wall_z_lines.duplicate()
+		sorted_z.sort()
+		z_min = float(sorted_z[0]) + 0.35
+		z_max = float(sorted_z[sorted_z.size() - 1]) - 0.35
+	if fit_center.y >= z_min and fit_center.y <= z_max:
+		out.append(fit_center)
+	var min_x := INF
+	var max_x := -INF
+	var min_y := INF
+	var max_y := -INF
+	for p in polygon:
+		min_x = minf(min_x, p.x)
+		max_x = maxf(max_x, p.x)
+		min_y = minf(min_y, p.y)
+		max_y = maxf(max_y, p.y)
+	var steps := 17
+	for gy in steps:
+		var ty: float = float(gy) / float(steps - 1)
+		for gx in steps:
+			var tx: float = float(gx) / float(steps - 1)
+			var gp := Vector2(lerpf(min_x, max_x, tx), lerpf(min_y, max_y, ty))
+			if gp.y < z_min or gp.y > z_max:
+				continue
+			if _point_in_polygon(polygon, gp):
+				out.append(gp)
+	return out
+
+func _wall_clearance(point: Vector2, wall_list: Array) -> float:
+	var best := INF
+	for pair in wall_list:
+		var seg: Array = pair
+		best = minf(best, _point_segment_distance(point, seg[0] as Vector2, seg[1] as Vector2))
+	return best
+
+func _clear_showcase() -> void:
+	if _showcase_root != null:
+		for child in _showcase_root.get_children():
+			_showcase_root.remove_child(child)
+			child.queue_free()
+	_showcase_buildings.clear()
+	_showcase_key = ""
+	_showcase_center = Vector2.INF
+
+func get_royal_showcase_buildings() -> Array[Dictionary]:
+	return _showcase_buildings.duplicate()
+
+func get_royal_showcase_center() -> Vector2:
+	return _showcase_center
 
 func _region_key(owner_type: int, tower_ids: Array) -> String:
 	var ids: Array = tower_ids.duplicate()
@@ -778,6 +1018,8 @@ func _nearest_distance(point: Vector2, points: Array) -> float:
 
 func _flush_batches() -> void:
 	for child in get_children():
+		if child == _showcase_root:
+			continue
 		remove_child(child)
 		child.queue_free()
 	_batch_nodes.clear()

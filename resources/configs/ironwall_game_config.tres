@@ -4,16 +4,16 @@
 
 [resource]
 script = ExtResource("1")
-base_capacity = 20
-production_rate = 0.5
+base_capacity = 100
+production_rate = 3.5
 player_start_soldiers = 15
 enemy_start_soldiers = 15
 area_per_capacity_bonus = 150.0
-capacity_bonus = 4
+capacity_bonus = 10
 area_per_production_bonus = 150.0
-production_bonus = 0.02
-soldier_speed = 6.5
-soldier_spawn_interval = 0.08
+production_bonus = 0.2
+soldier_speed = 2.2
+soldier_spawn_interval = 0.05
 ai_decision_interval = 4.0
 ai_min_attack_force = 6
 ai_attack_ratio = 1.25

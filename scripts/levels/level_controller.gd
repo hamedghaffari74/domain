@@ -18,6 +18,7 @@ const DifficultyPresets := preload("res://scripts/core/difficulty.gd")
 const EnemyAIScript := preload("res://scripts/ai/enemy_ai.gd")
 const LevelLayoutScript := preload("res://scripts/levels/level_layout.gd")
 const RoyalBuildings := preload("res://scripts/campaign/royal_buildings.gd")
+const TeamColors := preload("res://scripts/core/team_colors.gd")
 ## Every AI-controlled faction. ENEMY2 only appears in levels 7+; the two
 ## enemies are hostile to the player and to each other (free-for-all).
 const ENEMY_OWNERS: Array[int] = [TowerData.Owner.ENEMY, TowerData.Owner.ENEMY2]
@@ -75,6 +76,15 @@ var _ironwall_layer_names: Array = []
 var _restoring_snapshot := false
 var _ad_in_progress := false
 const IRONWALL_SNAPSHOT_INTERVAL := 2.5
+## Ironwall Siege scaling for the permanent Royal Buildings and relic towers:
+## big garrisons (100+ capacity) make Citadel/Ballista much stronger here,
+## while Vault / War Drum / Signal Spire are reclaimable battlefield relics.
+const IRONWALL_CITADEL_CAPACITY_PER_LEVEL := 10
+const IRONWALL_BALLISTA_DAMAGE_PER_LEVEL := 10
+const IRONWALL_DRUM_PRODUCTION_BONUS := 0.5
+const IRONWALL_SIGNAL_MARCH_BONUS := 0.5
+const IRONWALL_VAULT_CAPACITY_MULT := 2.0
+var _press_screen_pos := Vector2.ZERO
 ## Rewarded-ad attempt state (local defense-in-depth). Source of truth for
 ## "one reward per attempt" is RewardedAdsManager, but we also guard locally.
 var _ad_attempt_id := ""
@@ -114,8 +124,7 @@ func _ready() -> void:
 	_layout = _load_layout()
 	_apply_layout()
 	_army_manager.setup(_tower_manager)
-	if not _mp_active:
-		_army_manager.player_speed_multiplier = CampaignManager.get_royal_march_speed_multiplier()
+	_refresh_player_march_speed()
 	if _mp_active:
 		_setup_multiplayer_scene()
 	else:
@@ -123,7 +132,7 @@ func _ready() -> void:
 	var towers: Array = _tower_manager.get_towers()
 	_territory.build(towers)
 	_spawn_tower_views()
-	_city.build(_territory, towers, _royal_city_types())
+	_city.build(_territory, towers, _royal_city_types(), _ironwall_mode, _tower_manager.get_walls())
 	_scenery.build(_territory, towers)
 
 	_tower_manager.soldier_count_changed.connect(_on_soldier_count_changed)
@@ -299,6 +308,7 @@ func _apply_layout() -> void:
 	_territory.map_half_depth = map_size.y * 0.5
 	_scenery.configure(map_size * 0.5 - Vector2(0.5, 0.5), int(_layout.scenery_seed), int(_layout.scenery_count))
 	_tower_manager.load_layout(_layout)
+	_army_manager.configure_from_config(_tower_manager.config)
 	_board.build_walls(_tower_manager.get_walls())
 
 func _spawn_tower_views() -> void:
@@ -310,14 +320,157 @@ func _spawn_tower_views() -> void:
 
 # --- Player input: drag from owned tower to any other tower -------------
 
+func _handle_map_tap(screen_position: Vector2) -> void:
+	var tower_id := _tower_at_screen(screen_position)
+	if tower_id != -1:
+		_show_tower_tooltip(tower_id)
+		return
+	var heroes: Array = _city.get_royal_showcase_buildings()
+	var best_entry: Dictionary = {}
+	var best_dist := INF
+	for entry in heroes:
+		var wp: Vector3 = entry["world_position"]
+		var center_screen := _camera.unproject_position(wp + Vector3(0.0, 0.9, 0.0))
+		var d: float = center_screen.distance_to(screen_position)
+		var unit: float = _camera.unproject_position(wp + Vector3(1.0, 0.9, 0.0)).distance_to(center_screen)
+		var hit_r: float = maxf(34.0, unit * float(entry.get("radius", 1.3)) * 1.15)
+		if d <= hit_r and d < best_dist:
+			best_dist = d
+			best_entry = entry
+	if not best_entry.is_empty():
+		_show_royal_building_tooltip(best_entry)
+		return
+	_hud.hide_map_tooltip()
+
+func _show_tower_tooltip(tower_id: int) -> void:
+	var tower = _tower_manager.get_tower(tower_id)
+	if tower == null:
+		return
+	var role: int = int(tower.role)
+	var owner_type: int = int(tower.owner_type)
+	var title := _tower_role_title(role)
+	if owner_type == TowerData.Owner.PLAYER:
+		title += " — Yours"
+	elif owner_type == TowerData.Owner.NEUTRAL:
+		title += " — Neutral"
+	else:
+		title += " — Enemy"
+	var lines: Array = []
+	lines.append("Soldiers: %d / %d" % [int(tower.soldier_count), int(tower.max_capacity)])
+	if owner_type == TowerData.Owner.PLAYER:
+		lines.append("Production: %.2f soldiers/s" % float(tower.production_rate))
+	var accent: Color = TeamColors.for_owner(owner_type)
+	match role:
+		TowerData.Role.GATE:
+			var layer_name := "Wall"
+			if tower.layer_index >= 1 and tower.layer_index <= _ironwall_layer_names.size():
+				layer_name = str(_ironwall_layer_names[tower.layer_index - 1])
+			lines.append("%s gate keep" % layer_name)
+			lines.append("Capture to open this wall layer")
+			accent = Color(0.92, 0.72, 0.36)
+		TowerData.Role.WALL_TOWER:
+			lines.append("Flank tower — gives territory & production")
+			accent = Color(0.78, 0.7, 0.55)
+		TowerData.Role.VAULT:
+			lines.append("Royal Vault Relic: ALL tower capacity x2")
+			if owner_type == TowerData.Owner.PLAYER:
+				lines.append("ACTIVE: capacity x%d" % int(round(_ironwall_capacity_multiplier())))
+			else:
+				lines.append("Capture this tower to claim it")
+			accent = Color(1.0, 0.82, 0.35)
+		TowerData.Role.DRUM:
+			lines.append("War Drum Relic: ALL production +50%")
+			if owner_type == TowerData.Owner.PLAYER:
+				lines.append("ACTIVE: production x%.1f" % _ironwall_production_multiplier())
+			else:
+				lines.append("Capture this tower to claim it")
+			accent = Color(1.0, 0.52, 0.32)
+		TowerData.Role.SIGNAL:
+			lines.append("Signal Spire Relic: ALL march speed +50%")
+			if owner_type == TowerData.Owner.PLAYER:
+				lines.append("ACTIVE: march speed x%.1f" % _ironwall_march_multiplier())
+			else:
+				lines.append("Capture this tower to claim it")
+			accent = Color(0.48, 0.84, 1.0)
+		TowerData.Role.CITADEL:
+			if owner_type == TowerData.Owner.PLAYER:
+				lines.append("HOLD for %d seconds to win!" % int(round(_citadel_hold_seconds)))
+			else:
+				lines.append("Capture and hold for %d seconds to win" % int(round(_citadel_hold_seconds)))
+		TowerData.Role.CAMP:
+			lines.append("Defend your Camp Keep!")
+			if ENEMY_OWNERS.has(owner_type):
+				lines.append("ENEMY HOLDING IT — recapture now!")
+			else:
+				lines.append("If the enemy holds it %d seconds you lose" % int(round(_citadel_hold_seconds)))
+		_:
+			if owner_type == TowerData.Owner.PLAYER:
+				lines.append("Royal Barracks bonus: production +%d%%" % (RoyalBuildings.PERCENT_PER_LEVEL * CampaignManager.get_royal_building_level(RoyalBuildings.ID_BARRACKS)))
+			else:
+				lines.append("Watchtower")
+	var anchor := _camera.unproject_position(tower.world_position + Vector3(0.0, 5.0, 0.0))
+	_hud.show_map_tooltip(anchor, title, lines, accent)
+
+func _tower_role_title(role: int) -> String:
+	match role:
+		TowerData.Role.GATE:
+			return "Gate Keep"
+		TowerData.Role.WALL_TOWER:
+			return "Flank Tower"
+		TowerData.Role.VAULT:
+			return "Royal Vault Relic"
+		TowerData.Role.DRUM:
+			return "War Drum Relic"
+		TowerData.Role.SIGNAL:
+			return "Signal Spire Relic"
+		TowerData.Role.CITADEL:
+			return "Enemy Citadel"
+		TowerData.Role.CAMP:
+			return "Camp Keep"
+	return "Watchtower"
+
+func _show_royal_building_tooltip(entry: Dictionary) -> void:
+	var id: String = str(entry.get("id", ""))
+	var lvl: int = CampaignManager.get_royal_building_level(id)
+	var lines: Array = []
+	match id:
+		RoyalBuildings.ID_BARRACKS:
+			lines.append("Level %d — Production +%d%%" % [lvl, RoyalBuildings.PERCENT_PER_LEVEL * lvl])
+			lines.append("Current rate: %.2f soldiers/s per tower" % _current_player_production_rate)
+		RoyalBuildings.ID_BALLISTA:
+			lines.append("Level %d — Strikes every %ds" % [lvl, int(RoyalBuildings.STRIKE_INTERVAL)])
+			lines.append("Damage: %d soldiers per strike (Ironwall)" % (lvl * IRONWALL_BALLISTA_DAMAGE_PER_LEVEL))
+			lines.append("Targets the strongest hostile / neutral tower")
+		RoyalBuildings.ID_MINT:
+			lines.append("Level %d — Village income +%d%%" % [lvl, RoyalBuildings.PERCENT_PER_LEVEL * lvl])
+			lines.append("Ironwall victory coins +%d%%" % (RoyalBuildings.PERCENT_PER_LEVEL * lvl))
+		RoyalBuildings.ID_WORKSHOP:
+			lines.append("Level %d — March speed +%d%%" % [lvl, RoyalBuildings.PERCENT_PER_LEVEL * lvl])
+			lines.append("Current march multiplier: x%.2f" % _army_manager.player_speed_multiplier)
+		RoyalBuildings.ID_CITADEL:
+			lines.append("Level %d — Tower capacity +%d" % [lvl, lvl * IRONWALL_CITADEL_CAPACITY_PER_LEVEL])
+			lines.append("Current tower capacity: %d" % _tower_manager.get_owner_capacity(TowerData.Owner.PLAYER))
+		_:
+			lines.append(RoyalBuildings.effect_text(id, lvl))
+	var wp: Vector3 = entry.get("world_position", Vector3.ZERO)
+	var anchor := _camera.unproject_position(wp + Vector3(0.0, float(entry.get("height", 2.5)), 0.0))
+	_hud.show_map_tooltip(anchor, "%s — Lv %d" % [RoyalBuildings.display_name(id), lvl], lines, RoyalBuildings.get_accent(id))
+
 func _unhandled_input(event: InputEvent) -> void:
 	if _game_over:
 		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed:
+			_press_screen_pos = event.position
+			if _ironwall_mode:
+				_hud.hide_map_tooltip()
 			_begin_drag(event.position)
 		else:
-			_end_drag(event.position)
+			var release_pos: Vector2 = event.position
+			var tap_dist: float = _press_screen_pos.distance_to(release_pos)
+			_end_drag(release_pos)
+			if _ironwall_mode and tap_dist <= 18.0:
+				_handle_map_tap(release_pos)
 	elif event is InputEventMouseMotion and _drag_source != -1:
 		_update_drag_hover(event.position)
 
@@ -454,6 +607,14 @@ func _on_tower_captured(tower_id: int, new_owner: int) -> void:
 	if new_owner == TowerData.Owner.PLAYER:
 		_player_captures += 1
 		_tutorial.notify_event("capture")
+	var captured_tower = _tower_manager.get_tower(tower_id)
+	if _ironwall_mode and captured_tower != null and _is_relic_role(int(captured_tower.role)):
+		if new_owner == TowerData.Owner.PLAYER and previous_owner != TowerData.Owner.PLAYER:
+			_announce_relic_capture(captured_tower)
+		elif previous_owner == TowerData.Owner.PLAYER and new_owner != TowerData.Owner.PLAYER:
+			_spawn_floating_text(captured_tower.world_position + Vector3(0.0, 4.3, 0.0), "Relic lost!", Color(1.0, 0.45, 0.38))
+			_update_ironwall_royal_bar(["relic_%d" % int(captured_tower.role)])
+		_refresh_player_march_speed()
 	if _crown_mode and tower_id == _crown_tower_id:
 		_crown_hold_time = 0.0
 		if _mp_active:
@@ -474,12 +635,20 @@ func _on_territory_updated() -> void:
 	if _restoring_snapshot:
 		return
 	_recalculate_capacities()
+	_refresh_player_march_speed()
 	var towers: Array = _tower_manager.get_towers()
-	_city.build(_territory, towers, _royal_city_types())
+	_city.build(_territory, towers, _royal_city_types(), _ironwall_mode, _tower_manager.get_walls())
 	_scenery.build(_territory, towers)
 	var cities: int = int(_territory.get_owner_city_count(_local_owner_type()))
 	if cities > _player_city_count and not _game_over:
 		AudioManager.play_sfx(&"city_formed")
+		if _ironwall_mode:
+			var center: Vector2 = _city.get_royal_showcase_center()
+			if center != Vector2.INF:
+				_spawn_floating_text(Vector3(center.x, 4.2, center.y), "Royal City founded!", Color(1.0, 0.86, 0.38))
+			_update_ironwall_royal_bar(CampaignManager.get_owned_royal_building_ids())
+	elif _ironwall_mode:
+		_update_ironwall_royal_bar()
 	_player_city_count = cities
 	_update_hud()
 
@@ -495,9 +664,14 @@ func _apply_difficulty() -> void:
 	_difficulty = CampaignManager.get_difficulty()
 	var preset: Dictionary = DifficultyPresets.get_preset(_difficulty)
 	_enemy_production_multiplier = float(preset["enemy_production_multiplier"])
+	var enemy_start: int = int(preset["enemy_start_soldiers"])
+	if _ironwall_mode:
+		# Ironwall towers hold 100+ soldiers; enemy starting garrisons scale up
+		# with the difficulty so every stage is a real siege.
+		enemy_start *= 6
 	for tower in _tower_manager.get_towers():
 		if ENEMY_OWNERS.has(tower.owner_type):
-			tower.soldier_count = int(preset["enemy_start_soldiers"])
+			tower.soldier_count = enemy_start
 			var view = _tower_views.get(tower.id, null)
 			if view != null:
 				view.update_soldier_count(tower.soldier_count)
@@ -513,9 +687,14 @@ func _recalculate_capacities() -> void:
 	var player_area: float = _territory.get_owner_area(TowerData.Owner.PLAYER)
 	var player_bonus := int(floor(player_area / area_per_bonus)) * bonus
 	if not _mp_active:
-		# Royal Citadel: extra garrison capacity on every owned tower.
-		player_bonus += CampaignManager.get_royal_capacity_bonus()
-	_tower_manager.set_owner_capacity(TowerData.Owner.PLAYER, base + player_bonus)
+		# Royal Citadel: extra garrison capacity on every owned tower. In
+		# Ironwall Siege its +10 capacity per level is a major upgrade.
+		player_bonus += _royal_capacity_bonus()
+	var player_capacity: int = base + player_bonus
+	if _ironwall_mode:
+		# Capturing the Royal Vault relic doubles every owned tower's capacity.
+		player_capacity = int(round(float(player_capacity) * _ironwall_capacity_multiplier()))
+	_tower_manager.set_owner_capacity(TowerData.Owner.PLAYER, player_capacity)
 	var enemy_areas: Dictionary = {}
 	for enemy_owner in ENEMY_OWNERS:
 		var enemy_area: float = _territory.get_owner_area(enemy_owner)
@@ -535,6 +714,9 @@ func _recalculate_production_rates(player_area: float, enemy_areas: Dictionary) 
 	if not _mp_active:
 		# Royal Barracks: faster soldier production for the player only.
 		player_rate *= CampaignManager.get_royal_production_multiplier()
+		if _ironwall_mode:
+			# War Drum relic: +50% production per captured drum tower.
+			player_rate *= _ironwall_production_multiplier()
 	_current_player_production_rate = player_rate
 	_production_rates[TowerData.Owner.PLAYER] = player_rate
 	_tower_manager.set_owner_production_rate(TowerData.Owner.PLAYER, player_rate)
@@ -570,6 +752,130 @@ func _royal_city_types() -> Array:
 		return []
 	return CampaignManager.get_owned_royal_building_ids()
 
+## Scaled Royal Citadel capacity: +1 per level in campaign, +10 in Ironwall.
+func _royal_capacity_bonus() -> int:
+	var bonus: int = CampaignManager.get_royal_capacity_bonus()
+	if _ironwall_mode:
+		bonus *= IRONWALL_CITADEL_CAPACITY_PER_LEVEL
+	return bonus
+
+## --- Ironwall relic tower buffs (player ownership only) -------------------
+func _is_relic_role(role: int) -> bool:
+	return role == TowerData.Role.VAULT or role == TowerData.Role.DRUM or role == TowerData.Role.SIGNAL
+
+func _ironwall_relic_counts() -> Dictionary:
+	var counts := {"vault": 0, "drum": 0, "signal": 0}
+	if not _ironwall_mode or _tower_manager == null:
+		return counts
+	for tower in _tower_manager.get_towers():
+		if tower.owner_type != TowerData.Owner.PLAYER:
+			continue
+		match int(tower.role):
+			TowerData.Role.VAULT:
+				counts["vault"] = int(counts["vault"]) + 1
+			TowerData.Role.DRUM:
+				counts["drum"] = int(counts["drum"]) + 1
+			TowerData.Role.SIGNAL:
+				counts["signal"] = int(counts["signal"]) + 1
+	return counts
+
+func _ironwall_capacity_multiplier() -> float:
+	var count: int = int(_ironwall_relic_counts().get("vault", 0))
+	return pow(IRONWALL_VAULT_CAPACITY_MULT, float(count))
+
+func _ironwall_production_multiplier() -> float:
+	var count: int = int(_ironwall_relic_counts().get("drum", 0))
+	return 1.0 + IRONWALL_DRUM_PRODUCTION_BONUS * float(count)
+
+func _ironwall_march_multiplier() -> float:
+	var count: int = int(_ironwall_relic_counts().get("signal", 0))
+	return 1.0 + IRONWALL_SIGNAL_MARCH_BONUS * float(count)
+
+func _refresh_player_march_speed() -> void:
+	if _army_manager == null:
+		return
+	var mult := 1.0
+	if not _mp_active:
+		mult = CampaignManager.get_royal_march_speed_multiplier()
+		if _ironwall_mode:
+			mult *= _ironwall_march_multiplier()
+	_army_manager.player_speed_multiplier = mult
+
+func _ironwall_royal_building_entries() -> Array:
+	var entries: Array = []
+	for id in RoyalBuildings.ORDER:
+		var lvl: int = CampaignManager.get_royal_building_level(str(id))
+		var owned: bool = lvl > 0
+		var text := "Not built"
+		if owned:
+			match str(id):
+				RoyalBuildings.ID_BARRACKS:
+					text = "Prod +%d%%" % (RoyalBuildings.PERCENT_PER_LEVEL * lvl)
+				RoyalBuildings.ID_BALLISTA:
+					text = "Strike %d" % (lvl * IRONWALL_BALLISTA_DAMAGE_PER_LEVEL)
+				RoyalBuildings.ID_MINT:
+					text = "Coins +%d%%" % (RoyalBuildings.PERCENT_PER_LEVEL * lvl)
+				RoyalBuildings.ID_WORKSHOP:
+					text = "March +%d%%" % (RoyalBuildings.PERCENT_PER_LEVEL * lvl)
+				RoyalBuildings.ID_CITADEL:
+					text = "Cap +%d" % (lvl * IRONWALL_CITADEL_CAPACITY_PER_LEVEL)
+		entries.append({
+			"id": str(id),
+			"owned": owned,
+			"text": text,
+			"accent": RoyalBuildings.get_accent(str(id)),
+		})
+	return entries
+
+func _ironwall_relic_entries() -> Array:
+	var counts := _ironwall_relic_counts()
+	var vault_count: int = int(counts.get("vault", 0))
+	var drum_count: int = int(counts.get("drum", 0))
+	var signal_count: int = int(counts.get("signal", 0))
+	return [
+		{
+			"role": TowerData.Role.VAULT,
+			"active": vault_count > 0,
+			"text": "Vault: Cap x%d" % int(round(pow(IRONWALL_VAULT_CAPACITY_MULT, float(vault_count)))) if vault_count > 0 else "Vault: not found",
+			"color": Color(1.0, 0.82, 0.35),
+		},
+		{
+			"role": TowerData.Role.DRUM,
+			"active": drum_count > 0,
+			"text": "Drum: Prod +%d%%" % int(round(IRONWALL_DRUM_PRODUCTION_BONUS * 100.0 * float(drum_count))) if drum_count > 0 else "Drum: not found",
+			"color": Color(1.0, 0.5, 0.32),
+		},
+		{
+			"role": TowerData.Role.SIGNAL,
+			"active": signal_count > 0,
+			"text": "Signal: March +%d%%" % int(round(IRONWALL_SIGNAL_MARCH_BONUS * 100.0 * float(signal_count))) if signal_count > 0 else "Signal: not found",
+			"color": Color(0.45, 0.82, 1.0),
+		},
+	]
+
+func _update_ironwall_royal_bar(pulse_ids: Array = []) -> void:
+	if not _ironwall_mode:
+		return
+	_hud.update_ironwall_royal_bar(_ironwall_royal_building_entries(), _ironwall_relic_entries(), pulse_ids)
+
+func _announce_relic_capture(tower) -> void:
+	var role: int = int(tower.role)
+	var label := "Relic claimed!"
+	var color := Color(1.0, 0.85, 0.4)
+	match role:
+		TowerData.Role.VAULT:
+			label = "VAULT! Capacity x2"
+			color = Color(1.0, 0.84, 0.36)
+		TowerData.Role.DRUM:
+			label = "DRUM! Production +50%"
+			color = Color(1.0, 0.52, 0.3)
+		TowerData.Role.SIGNAL:
+			label = "SIGNAL! March +50%"
+			color = Color(0.48, 0.86, 1.0)
+	_spawn_floating_text(tower.world_position + Vector3(0.0, 4.4, 0.0), label, color, 0.0058)
+	AudioManager.play_sfx(&"city_formed")
+	_update_ironwall_royal_bar(["relic_%d" % role])
+
 func _setup_royal_buildings() -> void:
 	_royal_strike_level = 0
 	if _mp_active:
@@ -583,12 +889,14 @@ func _setup_royal_buildings() -> void:
 		add_child(_royal_strike_timer)
 		_royal_strike_timer.timeout.connect(_on_royal_strike)
 
-## Royal Ballista Keep: every few seconds a bolt removes 1..10 soldiers
-## (building level) from the strongest enemy tower and shows a "-N" popup.
+## Royal Ballista Keep: every few seconds a bolt removes level soldiers in
+## campaign stages (10x level in Ironwall Siege) from the strongest hostile /
+## neutral fortress tower and shows a "-N" popup.
 func _on_royal_strike() -> void:
 	if _game_over or _mp_active or _royal_strike_level <= 0:
 		return
-	var result: Dictionary = _tower_manager.strike_enemy_soldiers(TowerData.Owner.PLAYER, _royal_strike_level, _ironwall_mode)
+	var amount: int = _royal_strike_level * (IRONWALL_BALLISTA_DAMAGE_PER_LEVEL if _ironwall_mode else 1)
+	var result: Dictionary = _tower_manager.strike_enemy_soldiers(TowerData.Owner.PLAYER, amount, _ironwall_mode)
 	var killed: int = int(result.get("killed", 0))
 	if killed <= 0:
 		return
@@ -599,16 +907,62 @@ func _on_royal_strike() -> void:
 	var view = _tower_views.get(tower_id, null)
 	if view != null and view.has_method("flash_combat"):
 		view.flash_combat()
+	if _ironwall_mode:
+		_spawn_ballista_bolt(tower.world_position)
 	_spawn_floating_text(tower.world_position + Vector3(0.0, 2.75, 0.0), "-%d" % killed, Color(1.0, 0.86, 0.34))
 	AudioManager.play_sfx(&"combat")
 	_update_hud()
 
-func _spawn_floating_text(world_pos: Vector3, text: String, color: Color) -> void:
+func _spawn_ballista_bolt(target_pos: Vector3) -> void:
+	var from_pos := Vector3.ZERO
+	var found := false
+	var showcase: Array = _city.get_royal_showcase_buildings()
+	for entry in showcase:
+		if str(entry.get("id", "")) == RoyalBuildings.ID_BALLISTA:
+			from_pos = (entry["world_position"] as Vector3) + Vector3(0.0, 2.3, 0.0)
+			found = true
+			break
+	if not found:
+		var best_dist := INF
+		for tower in _tower_manager.get_towers():
+			if tower.owner_type != TowerData.Owner.PLAYER:
+				continue
+			var d: float = tower.world_position.distance_to(target_pos)
+			if d < best_dist:
+				best_dist = d
+				from_pos = tower.world_position + Vector3(0.0, 4.8, 0.0)
+				found = true
+	if not found:
+		return
+	var to_pos := target_pos + Vector3(0.0, 2.4, 0.0)
+	var dir := to_pos - from_pos
+	var length := dir.length()
+	if length < 0.05:
+		return
+	var bolt := MeshInstance3D.new()
+	var mesh := BoxMesh.new()
+	mesh.size = Vector3(0.16, 0.16, clampf(length * 0.12, 0.8, 2.0))
+	bolt.mesh = mesh
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(1.0, 0.82, 0.36)
+	mat.emission_enabled = true
+	mat.emission = Color(1.0, 0.6, 0.16)
+	mat.emission_energy_multiplier = 2.0
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bolt.material_override = mat
+	bolt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	bolt.transform = Transform3D(Basis.looking_at(dir.normalized(), Vector3.UP), from_pos)
+	add_child(bolt)
+	var tween := create_tween()
+	tween.tween_property(bolt, "position", to_pos, clampf(length / 28.0, 0.22, 0.55)).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tween.tween_callback(bolt.queue_free)
+
+func _spawn_floating_text(world_pos: Vector3, text: String, color: Color, pixel_size := 0.009) -> void:
 	var label := Label3D.new()
 	label.text = text
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.font_size = 128
-	label.pixel_size = 0.009
+	label.pixel_size = pixel_size
 	label.outline_size = 30
 	label.outline_modulate = Color(0.18, 0.07, 0.02, 1.0)
 	label.modulate = color
@@ -897,6 +1251,8 @@ func _setup_ironwall_siege() -> void:
 		_ironwall_layer_names.append(layer_name)
 	# HUD objective card + markers.
 	_hud.show_ironwall_siege(_ironwall_layer_names, _citadel_hold_seconds)
+	_hud.show_ironwall_royal_bar()
+	_update_ironwall_royal_bar()
 	for tower_id in _tower_views:
 		var view = _tower_views[tower_id]
 		if view == null or not view.has_method("set_crown"):
@@ -1062,9 +1418,10 @@ func _restore_ironwall_snapshot_if_any() -> void:
 	var armies_value: Variant = snapshot.get("armies", {})
 	if typeof(armies_value) == TYPE_DICTIONARY:
 		_army_manager.restore_snapshot(armies_value)
-	_city.build(_territory, _tower_manager.get_towers(), _royal_city_types())
+	_city.build(_territory, _tower_manager.get_towers(), _royal_city_types(), _ironwall_mode, _tower_manager.get_walls())
 	_scenery.build(_territory, _tower_manager.get_towers())
 	_player_city_count = int(_territory.get_owner_city_count(_local_owner_type()))
+	_refresh_player_march_speed()
 	_snapshot_accum = 0.0
 	_restoring_snapshot = false
 	if _ad_reward_applied:

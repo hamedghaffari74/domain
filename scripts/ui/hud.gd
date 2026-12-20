@@ -11,6 +11,9 @@ signal back_pressed
 signal ad_reward_pressed
 
 const TeamColors := preload("res://scripts/core/team_colors.gd")
+const RoyalBuildings := preload("res://scripts/campaign/royal_buildings.gd")
+const RoyalBuildingIcon := preload("res://scripts/ui/royal_building_icon.gd")
+const MapTooltip := preload("res://scripts/ui/map_tooltip.gd")
 
 @onready var _area_value_label: Label = $TerritoryCard/VBox/AreaRow/AreaValueLabel
 @onready var _area_detail_label: Label = $TerritoryCard/VBox/AreaRow/AreaDetailLabel
@@ -34,10 +37,16 @@ const TeamColors := preload("res://scripts/core/team_colors.gd")
 @onready var _ironwall_layer_row: HBoxContainer = $IronwallCard/VBox/LayerRow
 @onready var _ironwall_status_label: Label = $IronwallCard/VBox/HeaderRow/IronwallStatus
 @onready var _ironwall_progress: ProgressBar = $IronwallCard/VBox/IronwallProgress
+@onready var _royal_bonus_card: PanelContainer = $RoyalBonusCard
+@onready var _royal_row: HBoxContainer = $RoyalBonusCard/VBox/RoyalRow
+@onready var _relic_row: HBoxContainer = $RoyalBonusCard/VBox/RelicRow
 
 var _ironwall_chips: Array[Dictionary] = []
 var _ironwall_layer_cache: Array = []
 var _ironwall_bar_style: StyleBoxFlat = null
+var _royal_pill_nodes: Array[Dictionary] = []
+var _relic_pill_nodes: Array[Dictionary] = []
+var _map_tooltip: Control = null
 
 func _ready() -> void:
 	_back_button.pressed.connect(_on_back_button_pressed)
@@ -47,9 +56,13 @@ func _ready() -> void:
 	_ad_notice_label.visible = false
 	_crown_card.visible = false
 	_ironwall_card.visible = false
+	_royal_bonus_card.visible = false
 	_tint_territory_bar()
 	_tint_crown_bar()
 	_tint_ironwall_bar(Color(1.0, 0.82, 0.32))
+	_map_tooltip = MapTooltip.new()
+	_map_tooltip.name = "MapTooltip"
+	add_child(_map_tooltip)
 
 ## The territory bar shows the player's share, so it uses the player's team
 ## color from TeamColors instead of a color baked into the theme.
@@ -156,6 +169,126 @@ func set_ironwall_state(status: String, held: float, total: float, color: Color,
 				style.border_color = Color(0.44, 0.45, 0.48, 0.9)
 				label.add_theme_color_override("font_color", Color(0.78, 0.79, 0.82))
 		chip["panel"].queue_redraw()
+
+## Ironwall Siege: show the Royal Bonus bar (all five Royal Buildings with
+## their current Ironwall numbers + the three reclaimable Relic tower buffs).
+func show_ironwall_royal_bar() -> void:
+	_royal_bonus_card.visible = true
+
+func update_ironwall_royal_bar(buildings: Array, relics: Array, pulse_ids: Array = []) -> void:
+	_royal_bonus_card.visible = true
+	if _royal_pill_nodes.size() != buildings.size():
+		for child in _royal_row.get_children():
+			child.queue_free()
+		_royal_pill_nodes.clear()
+		for entry in buildings:
+			var e: Dictionary = entry
+			var id: String = str(e.get("id", ""))
+			var accent: Color = e.get("accent", Color(0.8, 0.6, 0.3))
+			var pill := PanelContainer.new()
+			pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			pill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			pill.custom_minimum_size = Vector2(0, 30)
+			var style := StyleBoxFlat.new()
+			style.bg_color = Color(0.075, 0.085, 0.115, 0.95)
+			style.border_color = Color(accent.r, accent.g, accent.b, 0.62)
+			style.set_border_width_all(1)
+			style.border_width_bottom = 2
+			style.set_corner_radius_all(9)
+			style.content_margin_left = 2
+			style.content_margin_right = 4
+			style.content_margin_top = 2
+			style.content_margin_bottom = 2
+			pill.add_theme_stylebox_override("panel", style)
+			var hb := HBoxContainer.new()
+			hb.add_theme_constant_override("separation", 2)
+			hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			pill.add_child(hb)
+			var icon := RoyalBuildingIcon.new()
+			icon.custom_minimum_size = Vector2(22, 22)
+			icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			icon.setup(id)
+			hb.add_child(icon)
+			var label := Label.new()
+			label.add_theme_font_size_override("font_size", 10)
+			label.add_theme_color_override("font_color", Color(0.96, 0.94, 0.86))
+			label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			hb.add_child(label)
+			_royal_row.add_child(pill)
+			_royal_pill_nodes.append({"id": id, "panel": pill, "style": style, "label": label, "icon": icon})
+	if _relic_pill_nodes.size() != relics.size():
+		for child in _relic_row.get_children():
+			child.queue_free()
+		_relic_pill_nodes.clear()
+		for entry in relics:
+			var e2: Dictionary = entry
+			var accent2: Color = e2.get("color", Color(0.8, 0.6, 0.3))
+			var chip := PanelContainer.new()
+			chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			chip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			var style2 := StyleBoxFlat.new()
+			style2.bg_color = Color(0.075, 0.085, 0.115, 0.9)
+			style2.border_color = Color(accent2.r, accent2.g, accent2.b, 0.4)
+			style2.set_border_width_all(1)
+			style2.set_corner_radius_all(7)
+			style2.content_margin_left = 4
+			style2.content_margin_right = 4
+			style2.content_margin_top = 1
+			style2.content_margin_bottom = 1
+			chip.add_theme_stylebox_override("panel", style2)
+			var label2 := Label.new()
+			label2.add_theme_font_size_override("font_size", 10)
+			label2.add_theme_color_override("font_color", Color(0.82, 0.82, 0.84))
+			label2.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			chip.add_child(label2)
+			_relic_row.add_child(chip)
+			_relic_pill_nodes.append({"role": int(e2.get("role", 0)), "panel": chip, "style": style2, "label": label2})
+	for i in mini(_royal_pill_nodes.size(), buildings.size()):
+		var entry2: Dictionary = buildings[i]
+		var node: Dictionary = _royal_pill_nodes[i]
+		var id2: String = str(entry2.get("id", ""))
+		var owned: bool = bool(entry2.get("owned", false))
+		var accent3: Color = entry2.get("accent", Color(0.8, 0.6, 0.3))
+		var style3: StyleBoxFlat = node["style"]
+		var label3: Label = node["label"]
+		var icon3: Control = node["icon"]
+		label3.text = str(entry2.get("text", ""))
+		style3.border_color = Color(accent3.r, accent3.g, accent3.b, 0.75 if owned else 0.25)
+		style3.bg_color = Color(0.075, 0.085, 0.115, 0.95) if owned else Color(0.07, 0.075, 0.09, 0.72)
+		label3.add_theme_color_override("font_color", Color(0.97, 0.95, 0.87) if owned else Color(0.55, 0.56, 0.6))
+		icon3.modulate = Color.WHITE if owned else Color(0.55, 0.56, 0.6, 0.7)
+		(node["panel"] as Control).queue_redraw()
+		if pulse_ids.has(id2) and owned:
+			_pulse_pill(node["panel"] as Control)
+	for i in mini(_relic_pill_nodes.size(), relics.size()):
+		var entry3: Dictionary = relics[i]
+		var node2: Dictionary = _relic_pill_nodes[i]
+		var active: bool = bool(entry3.get("active", false))
+		var accent4: Color = entry3.get("color", Color(0.8, 0.6, 0.3))
+		var style4: StyleBoxFlat = node2["style"]
+		var label4: Label = node2["label"]
+		label4.text = str(entry3.get("text", ""))
+		style4.bg_color = Color(accent4.r * 0.26, accent4.g * 0.24, accent4.b * 0.26, 0.96) if active else Color(0.07, 0.075, 0.09, 0.72)
+		style4.border_color = Color(accent4.r, accent4.g, accent4.b, 0.85 if active else 0.28)
+		label4.add_theme_color_override("font_color", Color(1.0, 0.96, 0.86) if active else Color(0.56, 0.58, 0.62))
+		(node2["panel"] as Control).queue_redraw()
+		if active and pulse_ids.has("relic_%d" % int(entry3.get("role", 0))):
+			_pulse_pill(node2["panel"] as Control)
+
+func _pulse_pill(panel: Control) -> void:
+	panel.pivot_offset = panel.size * 0.5
+	var t := create_tween()
+	t.tween_property(panel, "scale", Vector2(1.14, 1.14), 0.12).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	t.tween_property(panel, "scale", Vector2.ONE, 0.22).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+
+func show_map_tooltip(anchor: Vector2, title: String, lines: Array, accent: Color) -> void:
+	if _map_tooltip != null:
+		_map_tooltip.call("show_info", anchor, title, lines, accent)
+
+func hide_map_tooltip() -> void:
+	if _map_tooltip != null:
+		_map_tooltip.call("hide_info")
 
 func update_stats(stats: Dictionary) -> void:
 	var percent: float = stats.get("percent", 0.0)

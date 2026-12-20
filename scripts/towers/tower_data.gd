@@ -12,7 +12,9 @@ extends Resource
 ## existing level resources stay valid.
 enum Owner { NEUTRAL, PLAYER, ENEMY, ENEMY2 }
 ## Ironwall Siege tower role. Values match TowerSpawn.role.
-enum Role { NORMAL, GATE, WALL_TOWER, CITADEL, CAMP }
+## 5/6/7 are neutral Royal Relic towers (Vault / War Drum / Signal Spire)
+## that grant the player a powerful army-wide buff when captured.
+enum Role { NORMAL, GATE, WALL_TOWER, CITADEL, CAMP, VAULT, DRUM, SIGNAL }
 
 @export var id: int = 0
 @export var owner_type: Owner = Owner.NEUTRAL

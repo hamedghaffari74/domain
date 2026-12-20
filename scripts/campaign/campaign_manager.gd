@@ -771,7 +771,13 @@ func record_crown_victory(level_id: int, difficulty: int) -> Dictionary:
 
 # --- Ironwall Siege progress ----------------------------------------------
 
-## First-clear coin/gem reward for an Ironwall stage on one difficulty.
+## Royal Mint in Ironwall Siege: +5% stage-clear coins per building level.
+func get_ironwall_mint_multiplier() -> float:
+	return 1.0 + float(RoyalBuildings.PERCENT_PER_LEVEL * get_royal_building_level(RoyalBuildings.ID_MINT)) / 100.0
+
+## First-clear coin/gem reward for an Ironwall stage on one difficulty. The
+## Royal Mint's Ironwall bonus is folded into the coin amount so the stage
+## panel and the result screen always show the exact payout.
 func get_ironwall_reward(level_id: int, difficulty: int) -> Dictionary:
 	var d := DifficultyPresets.clamp_level(difficulty)
 	var coins := 0
@@ -786,6 +792,7 @@ func get_ironwall_reward(level_id: int, difficulty: int) -> Dictionary:
 			coins = level.reward_coins[d]
 		if d < level.reward_gems.size() and level.reward_gems[d] > 0:
 			gems = level.reward_gems[d]
+	coins = int(round(float(coins) * get_ironwall_mint_multiplier()))
 	return {"coins": coins, "gems": gems}
 
 func is_ironwall_level_completed(level_id: int, difficulty: int) -> bool:

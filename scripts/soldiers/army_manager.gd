@@ -114,6 +114,19 @@ func queue_visual_dispatch(source_id: int, target_id: int, owner_type: int, coun
 		"visual": true,
 	})
 
+## Applies the level config's march speed / spawn cadence to every soldier
+## spawned from now on (campaign keeps the shared 6.5 speed; Ironwall Siege
+## deliberately slows armies so crossing its wide courtyards takes seconds).
+func configure_from_config(config: Resource) -> void:
+	if config == null:
+		return
+	var speed_value: Variant = config.get("soldier_speed")
+	if typeof(speed_value) == TYPE_FLOAT or typeof(speed_value) == TYPE_INT:
+		soldier_speed = maxf(0.2, float(speed_value))
+	var interval_value: Variant = config.get("soldier_spawn_interval")
+	if typeof(interval_value) == TYPE_FLOAT or typeof(interval_value) == TYPE_INT:
+		spawn_interval = maxf(0.01, float(interval_value))
+
 func _on_dispatch_requested(source_id: int, target_id: int, owner_type: int, count: int) -> void:
 	if count <= 0:
 		return
