@@ -14,19 +14,24 @@ extends Resource
 @export var coins_per_level: PackedInt32Array = PackedInt32Array([20, 40, 70])
 ## Gems (secondary reward) per difficulty.
 @export var gems: PackedInt32Array = PackedInt32Array([0, 1, 3])
-## Campaign/Crown map rewarded-video coin reward: base coins for the first
-## reached level plus this many extra coins for every later level reached.
-## Kept deliberately modest; tune here without touching UI code.
-@export var map_ad_base_coins: int = 30
-@export var map_ad_coins_per_level: int = 4
+## Campaign/Crown map rewarded-video coin reward: minimum base coins plus a
+## per-difficulty bonus for every stage already cleared, indexed by
+## Difficulty.Level (Easy +20, Normal +30, Hard +40). Tune here without
+## touching UI code.
+@export var map_ad_base_coins: int = 200
+@export var map_ad_coins_per_clear: PackedInt32Array = PackedInt32Array([20, 30, 40])
 
 func coins_for(level_index: int, difficulty: int) -> int:
 	var d := clampi(difficulty, 0, 2)
 	return _at(base_coins, d) + _at(coins_per_level, d) * maxi(level_index, 0)
 
-## Coin reward for the map video ad at a given reached campaign level index.
-func map_ad_coins_for(level_index: int) -> int:
-	return maxi(0, map_ad_base_coins + map_ad_coins_per_level * maxi(level_index, 0))
+## Coin reward for the map video ad from cleared level counts per difficulty.
+func map_ad_coins_for(cleared_easy: int, cleared_normal: int, cleared_hard: int) -> int:
+	var counts: PackedInt32Array = PackedInt32Array([maxi(cleared_easy, 0), maxi(cleared_normal, 0), maxi(cleared_hard, 0)])
+	var total: int = maxi(0, map_ad_base_coins)
+	for d in counts.size():
+		total += _at(map_ad_coins_per_clear, d) * counts[d]
+	return total
 
 func gems_for(difficulty: int) -> int:
 	return _at(gems, clampi(difficulty, 0, 2))
