@@ -26,6 +26,7 @@ extends Node3D
 const TowerData := preload("res://scripts/towers/tower_data.gd")
 ## Team tint colors come from the shared palette.
 const TeamColors := preload("res://scripts/core/team_colors.gd")
+const RoyalBuildings := preload("res://scripts/campaign/royal_buildings.gd")
 
 ## Warm medieval building palette (walls, before team tinting).
 const WALL_WOOD := Color(0.78, 0.6, 0.4)
@@ -51,6 +52,12 @@ const TYPE_MARKET := 3
 const TYPE_FARM := 4
 const TYPE_WELL := 5
 const TYPE_WINDMILL := 6
+## Royal Buildings (permanent upgrades; appear inside the player's territory).
+const TYPE_SPECIAL_BARRACKS := 7
+const TYPE_SPECIAL_BALLISTA := 8
+const TYPE_SPECIAL_MINT := 9
+const TYPE_SPECIAL_WORKSHOP := 10
+const TYPE_SPECIAL_CITADEL := 11
 
 const BUILDING_SCALE := 1.5
 const MIN_BUILDING_DISTANCE := 2.1
@@ -58,7 +65,7 @@ const MIN_TOWER_DISTANCE := 2.4
 const EDGE_MARGIN := 1.25
 ## Approximate footprint radius of each building type at root scale 1.0
 ## (indexed by TYPE_*); used for adaptive placement in tiny/thin territories.
-const FOOT_RADIUS := [1.20, 1.20, 2.15, 1.30, 2.20, 0.80, 1.00]
+const FOOT_RADIUS := [1.20, 1.20, 2.15, 1.30, 2.20, 0.80, 1.00, 2.00, 1.90, 2.00, 2.10, 2.25]
 const FOOT_SCALE_VARIATION_MAX := 1.12
 ## Smallest building root scale, used for degenerate sliver territories so a
 ## valid enclosed region always shows at least one miniature building.
@@ -115,6 +122,31 @@ func _build_shared_meshes() -> void:
 	_meshes["barrel"] = _cylinder(0.13 * BUILDING_SCALE, 0.15 * BUILDING_SCALE, 0.26 * BUILDING_SCALE, 6)
 	_meshes["crate"] = _box(Vector3(0.24, 0.22, 0.24) * BUILDING_SCALE)
 
+	# Royal Buildings: colourful landmark parts (still batched in MultiMesh).
+	_meshes["sp_wall_long"] = _box(Vector3(1.9, 0.62, 1.0) * BUILDING_SCALE)
+	_meshes["sp_timber_wall"] = _box(Vector3(1.75, 0.58, 0.95) * BUILDING_SCALE)
+	_meshes["sp_roof_red"] = _prism(Vector3(2.08, 0.6, 1.16) * BUILDING_SCALE, 0.55)
+	_meshes["sp_roof_purple"] = _prism(Vector3(2.08, 0.6, 1.16) * BUILDING_SCALE, 0.55)
+	_meshes["sp_roof_orange"] = _prism(Vector3(1.95, 0.6, 1.12) * BUILDING_SCALE, 0.55)
+	_meshes["sp_roof_slate"] = _prism(Vector3(0.72, 0.5, 0.78) * BUILDING_SCALE, 0.48)
+	_meshes["sp_banner_pole"] = _box(Vector3(0.05, 1.1, 0.05) * BUILDING_SCALE)
+	_meshes["sp_banner_flag"] = _box(Vector3(0.42, 0.26, 0.04) * BUILDING_SCALE)
+	_meshes["sp_keep_wall"] = _box(Vector3(0.85, 1.35, 0.85) * BUILDING_SCALE)
+	_meshes["sp_crenel"] = _box(Vector3(0.2, 0.18, 0.2) * BUILDING_SCALE)
+	_meshes["sp_ballista_post"] = _box(Vector3(0.12, 0.5, 0.12) * BUILDING_SCALE)
+	_meshes["sp_ballista_arm"] = _box(Vector3(1.2, 0.1, 0.09) * BUILDING_SCALE)
+	_meshes["sp_bolt"] = _box(Vector3(0.08, 0.08, 1.0) * BUILDING_SCALE)
+	_meshes["sp_pillar_gold"] = _cylinder(0.12 * BUILDING_SCALE, 0.15 * BUILDING_SCALE, 0.78 * BUILDING_SCALE, 8)
+	_meshes["sp_mint_base"] = _box(Vector3(1.95, 0.26, 1.15) * BUILDING_SCALE)
+	_meshes["sp_dome_gold"] = _sphere(0.38 * BUILDING_SCALE)
+	_meshes["sp_coin_gold"] = _cylinder(0.15 * BUILDING_SCALE, 0.15 * BUILDING_SCALE, 0.07 * BUILDING_SCALE, 8)
+	_meshes["sp_wheel_iron"] = _cylinder(0.34 * BUILDING_SCALE, 0.34 * BUILDING_SCALE, 0.1 * BUILDING_SCALE, 10)
+	_meshes["sp_anvil_iron"] = _box(Vector3(0.36, 0.2, 0.24) * BUILDING_SCALE)
+	_meshes["sp_citadel_wall"] = _box(Vector3(1.9, 0.95, 0.95) * BUILDING_SCALE)
+	_meshes["sp_tower_tall"] = _box(Vector3(0.55, 1.55, 0.6) * BUILDING_SCALE)
+	_meshes["sp_gate_wood"] = _box(Vector3(0.42, 0.55, 0.08) * BUILDING_SCALE)
+	_meshes["sp_sword_steel"] = _box(Vector3(0.07, 0.62, 0.05) * BUILDING_SCALE)
+
 	# Map-wide scenery (trees / rocks), shared meshes too.
 	_meshes["tree_trunk"] = _cylinder(0.07, 0.1, 0.45, 5)
 	_meshes["tree_crown_1"] = _cone(0.34, 0.6)
@@ -124,7 +156,7 @@ func _build_shared_meshes() -> void:
 func _build_shared_materials() -> void:
 	for owner_type in [TowerData.Owner.PLAYER, TowerData.Owner.ENEMY, TowerData.Owner.ENEMY2, TowerData.Owner.NEUTRAL]:
 		var entry: Dictionary = {}
-		for role in ["wall_wood", "wall_stone", "hall_wall", "tower_wall", "roof_house", "roof_hall", "roof_tower", "market_awning", "market_base", "market_post", "door", "window", "chimney", "farm_soil", "farm_crop_row", "farm_fence_post", "well_base", "well_roof", "well_post", "windmill_tower", "windmill_roof", "windmill_blade", "windmill_hub", "barrel", "crate"]:
+		for role in ["wall_wood", "wall_stone", "hall_wall", "tower_wall", "roof_house", "roof_hall", "roof_tower", "market_awning", "market_base", "market_post", "door", "window", "chimney", "farm_soil", "farm_crop_row", "farm_fence_post", "well_base", "well_roof", "well_post", "windmill_tower", "windmill_roof", "windmill_blade", "windmill_hub", "barrel", "crate", "sp_wall_long", "sp_timber_wall", "sp_roof_red", "sp_roof_purple", "sp_roof_orange", "sp_roof_slate", "sp_banner_pole", "sp_banner_flag", "sp_keep_wall", "sp_crenel", "sp_ballista_post", "sp_ballista_arm", "sp_bolt", "sp_pillar_gold", "sp_mint_base", "sp_dome_gold", "sp_coin_gold", "sp_wheel_iron", "sp_anvil_iron", "sp_citadel_wall", "sp_tower_tall", "sp_gate_wood", "sp_sword_steel"]:
 			entry[role] = _make_material(_role_color(role, owner_type))
 		_materials[owner_type] = entry
 	_materials["scenery"] = {
@@ -185,6 +217,52 @@ func _role_color(role: String, owner_type: int) -> Color:
 			return WOOD_DARK
 		"barrel", "crate":
 			return WOOD_DARK.lightened(0.12)
+		"sp_wall_long":
+			return WALL_PLASTER
+		"sp_timber_wall":
+			return WALL_WOOD.lightened(0.05)
+		"sp_roof_red":
+			return Color(0.72, 0.2, 0.18)
+		"sp_roof_purple":
+			return Color(0.45, 0.28, 0.62)
+		"sp_roof_orange":
+			return Color(0.86, 0.48, 0.18)
+		"sp_roof_slate":
+			return Color(0.24, 0.34, 0.5)
+		"sp_banner_pole":
+			return WOOD_DARK
+		"sp_banner_flag":
+			return Color(0.24, 0.5, 0.9)
+		"sp_keep_wall":
+			return Color(0.66, 0.67, 0.7)
+		"sp_crenel":
+			return Color(0.74, 0.75, 0.78)
+		"sp_ballista_post":
+			return WOOD_DARK
+		"sp_ballista_arm":
+			return Color(0.55, 0.36, 0.2)
+		"sp_bolt":
+			return Color(0.98, 0.8, 0.3)
+		"sp_pillar_gold":
+			return Color(0.95, 0.76, 0.3)
+		"sp_mint_base":
+			return Color(0.78, 0.74, 0.66)
+		"sp_dome_gold":
+			return Color(1.0, 0.78, 0.25)
+		"sp_coin_gold":
+			return Color(1.0, 0.84, 0.32)
+		"sp_wheel_iron":
+			return Color(0.28, 0.24, 0.2)
+		"sp_anvil_iron":
+			return Color(0.25, 0.27, 0.3)
+		"sp_citadel_wall":
+			return Color(0.62, 0.64, 0.68)
+		"sp_tower_tall":
+			return Color(0.68, 0.7, 0.74)
+		"sp_gate_wood":
+			return Color(0.32, 0.2, 0.12)
+		"sp_sword_steel":
+			return Color(0.82, 0.85, 0.9)
 	return Color.WHITE
 
 func _tint(base: Color, owner_type: int, weight: float) -> Color:
@@ -234,8 +312,13 @@ func _make_material(color: Color) -> StandardMaterial3D:
 ## stay static; newly formed / captured cities grow building-by-building in a
 ## wave from the city centre, while cities that disappear shrink back into the
 ## ground instead of popping away in a single frame.
-func build(territory, towers: Array) -> void:
+func build(territory, towers: Array, special_types: Array = []) -> void:
 	_region_building_counts.clear()
+	var owned_special: Array = []
+	for id in special_types:
+		var sid := str(id)
+		if RoyalBuildings.has_id(sid) and not owned_special.has(sid):
+			owned_special.append(sid)
 	var all_points: Array = []
 	for tower in towers:
 		all_points.append(Vector2(tower.world_position.x, tower.world_position.z))
@@ -256,7 +339,7 @@ func build(territory, towers: Array) -> void:
 		var fit: Dictionary = _polygon_fit(polygon)
 		var rkey: String = _region_key(owner_type, region["tower_ids"])
 		var centroid: Vector2 = region["centroid"]
-		var placed_list: Array[Dictionary] = _place_region_buildings(region, fit, all_points, rkey)
+		var placed_list: Array[Dictionary] = _place_region_buildings(region, fit, all_points, rkey, owned_special)
 		for idx in placed_list.size():
 			var b: Dictionary = placed_list[idx]
 			var key: String = str(b["key"])
@@ -349,7 +432,7 @@ func _region_key(owner_type: int, tower_ids: Array) -> String:
 func _target_building_count(population: int) -> int:
 	return int(clampf(roundf(float(population) / 9.0), 3.0, 30.0))
 
-func _place_region_buildings(region: Dictionary, fit: Dictionary, all_points: Array, rkey: String) -> Array[Dictionary]:
+func _place_region_buildings(region: Dictionary, fit: Dictionary, all_points: Array, rkey: String, special_types: Array = []) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	var polygon: PackedVector2Array = region["polygon"]
 	if polygon.size() < 3:
@@ -373,14 +456,20 @@ func _place_region_buildings(region: Dictionary, fit: Dictionary, all_points: Ar
 	var base_size: float = clampf(inradius / 2.6, 0.22, 1.0)
 	var fit_cap: float = (inradius * 0.94) / (float(FOOT_RADIUS[TYPE_WOOD_HOUSE]) * FOOT_SCALE_VARIATION_MAX)
 	var size_mul: float = clampf(minf(base_size, fit_cap), MIN_BUILD_SCALE, 1.0)
-	var count: int = _target_building_count(population)
 	var placed: Array = []
+	# Royal Buildings: owned ones rise randomly near the middle of player land,
+	# more of them when the enclosed territory is larger.
+	if owner_type == TowerData.Owner.PLAYER and not special_types.is_empty():
+		_place_special_buildings(out, placed, region, fit, all_points, owner_type, size_mul, rkey, rng, special_types)
+
+	var count: int = _target_building_count(population)
+	var normal_start: int = out.size()
 	var attempts := 0
 	var max_attempts: int = maxi(320, count * 130)
 	var town_hall_placed := false
 	var windmill_placed := false
 	var market_placed := false
-	while placed.size() < count and attempts < max_attempts:
+	while out.size() - normal_start < count and attempts < max_attempts:
 		attempts += 1
 		var point := _random_point_in_polygon(rng, polygon)
 		if point == Vector2.INF:
@@ -410,8 +499,8 @@ func _place_region_buildings(region: Dictionary, fit: Dictionary, all_points: Ar
 
 	# Deterministic grid fill for small/thin regions where random sampling only
 	# found part of the expected houses.
-	if out.size() < count:
-		_grid_fill_buildings(out, placed, count, polygon, all_points, owner_type, size_mul, rkey, rng)
+	if out.size() - normal_start < count:
+		_grid_fill_buildings(out, placed, normal_start + count, polygon, all_points, owner_type, size_mul, rkey, rng, normal_start)
 
 	# Guaranteed fallback for degenerate slivers: always place at least one
 	# miniature hut so a valid enclosed region never looks city-less.
@@ -419,7 +508,101 @@ func _place_region_buildings(region: Dictionary, fit: Dictionary, all_points: Ar
 		_fallback_single_building(out, polygon, fit, all_points, owner_type, size_mul, rkey, rng)
 	return out
 
-func _grid_fill_buildings(out: Array[Dictionary], placed: Array, count: int, polygon: PackedVector2Array, all_points: Array, owner_type: int, size_mul: float, rkey: String, rng: RandomNumberGenerator) -> void:
+## Places up to 8 owned Royal Buildings near the middle of a player region.
+## The count grows with the enclosed area; types are chosen randomly from the
+## ones the player has bought.
+func _place_special_buildings(out: Array[Dictionary], placed: Array, region: Dictionary, fit: Dictionary, all_points: Array, owner_type: int, size_mul: float, rkey: String, rng: RandomNumberGenerator, special_types: Array) -> void:
+	var polygon: PackedVector2Array = region["polygon"]
+	var area: float = float(region.get("area", 0.0))
+	var target: int = clampi(int(round(area / 80.0)), 1, 8)
+	var center: Vector2 = fit.get("center", region.get("centroid", Vector2.ZERO))
+	var placed_any := false
+	for _slot in target:
+		var id: String = str(special_types[rng.randi_range(0, special_types.size() - 1)])
+		var btype: int = _special_type_for_id(id)
+		if btype < 0:
+			continue
+		var foot_r: float = float(FOOT_RADIUS[btype]) * size_mul * FOOT_SCALE_VARIATION_MAX
+		var edge_margin: float = maxf(maxf(EDGE_MARGIN * size_mul, 0.01), foot_r)
+		var compact_tower_clear: float = foot_r * 0.9 + 0.4 * size_mul + 0.12
+		var tower_clear: float = lerpf(compact_tower_clear, MIN_TOWER_DISTANCE, smoothstep(0.55, 1.0, size_mul))
+		var clearance: float = maxf(_clearance_for_type(btype) * size_mul, foot_r * 0.85)
+		var best_pt := Vector2.INF
+		var best_score := -INF
+		for _attempt in 240:
+			var point := _random_point_in_polygon(rng, polygon)
+			if point == Vector2.INF:
+				continue
+			if not _inside_with_margin(polygon, point, edge_margin):
+				continue
+			if _too_close_to_any(point, all_points, tower_clear):
+				continue
+			if _too_close_to_any(point, placed, clearance):
+				continue
+			# Prefer the middle of the enclosed land, with a little seeded
+			# jitter so multiple specials do not stack on the same spot.
+			var score: float = -point.distance_to(center) + rng.randf() * 0.7
+			if score > best_score:
+				best_score = score
+				best_pt = point
+		if best_pt == Vector2.INF:
+			if not placed_any:
+				_fallback_special_building(out, placed, polygon, fit, all_points, owner_type, btype, size_mul, rkey, rng)
+				placed_any = true
+			continue
+		placed.append(best_pt)
+		out.append(_make_building(rkey, out.size(), owner_type, best_pt, btype, rng, size_mul))
+		placed_any = true
+
+func _special_type_for_id(id: String) -> int:
+	match id:
+		RoyalBuildings.ID_BARRACKS:
+			return TYPE_SPECIAL_BARRACKS
+		RoyalBuildings.ID_BALLISTA:
+			return TYPE_SPECIAL_BALLISTA
+		RoyalBuildings.ID_MINT:
+			return TYPE_SPECIAL_MINT
+		RoyalBuildings.ID_WORKSHOP:
+			return TYPE_SPECIAL_WORKSHOP
+		RoyalBuildings.ID_CITADEL:
+			return TYPE_SPECIAL_CITADEL
+	return -1
+
+## Tight/sliver-region fallback so a purchased Royal Building still appears
+## (shrunk to fit) when no normal-size spot can be found.
+func _fallback_special_building(out: Array[Dictionary], placed: Array, polygon: PackedVector2Array, fit: Dictionary, all_points: Array, owner_type: int, btype: int, size_mul: float, rkey: String, rng: RandomNumberGenerator) -> void:
+	var best_pt: Vector2 = fit.get("center", Vector2.ZERO)
+	var best_score := -INF
+	var min_x := INF
+	var max_x := -INF
+	var min_y := INF
+	var max_y := -INF
+	for p in polygon:
+		min_x = minf(min_x, p.x)
+		max_x = maxf(max_x, p.x)
+		min_y = minf(min_y, p.y)
+		max_y = maxf(max_y, p.y)
+	var steps := 29
+	for gy in steps:
+		var ty: float = float(gy) / float(steps - 1)
+		for gx in steps:
+			var tx: float = float(gx) / float(steps - 1)
+			var gp := Vector2(lerpf(min_x, max_x, tx), lerpf(min_y, max_y, ty))
+			if not _point_in_polygon(polygon, gp):
+				continue
+			var ed: float = _distance_to_polygon_edges(polygon, gp)
+			var td: float = _nearest_distance(gp, all_points)
+			var pd: float = _nearest_distance(gp, placed)
+			var score: float = minf(minf(ed, td * 0.6), pd * 0.8)
+			if score > best_score:
+				best_score = score
+				best_pt = gp
+	var foot_r: float = float(FOOT_RADIUS[btype]) * FOOT_SCALE_VARIATION_MAX
+	var fb_scale: float = minf(size_mul, maxf(MIN_BUILD_SCALE, (maxf(best_score, 0.0) * 0.9) / foot_r))
+	placed.append(best_pt)
+	out.append(_make_building(rkey, out.size(), owner_type, best_pt, btype, rng, fb_scale))
+
+func _grid_fill_buildings(out: Array[Dictionary], placed: Array, count: int, polygon: PackedVector2Array, all_points: Array, owner_type: int, size_mul: float, rkey: String, rng: RandomNumberGenerator, type_offset: int = 0) -> void:
 	if placed.size() >= count:
 		return
 	var min_x := INF
@@ -445,7 +628,7 @@ func _grid_fill_buildings(out: Array[Dictionary], placed: Array, count: int, pol
 		return
 	var type_cycle := [TYPE_WOOD_HOUSE, TYPE_STONE_HOUSE, TYPE_WOOD_HOUSE, TYPE_WELL]
 	while out.size() < count:
-		var wanted_type: int = int(type_cycle[out.size() % type_cycle.size()])
+		var wanted_type: int = int(type_cycle[maxi(out.size() - type_offset, 0) % type_cycle.size()])
 		var try_types: Array = [wanted_type]
 		if wanted_type != TYPE_WOOD_HOUSE:
 			try_types.append(TYPE_WOOD_HOUSE)
@@ -693,6 +876,16 @@ func _clearance_for_type(building_type: int) -> float:
 			return 2.6
 		TYPE_WELL:
 			return 1.5
+		TYPE_SPECIAL_BARRACKS:
+			return 3.3
+		TYPE_SPECIAL_BALLISTA:
+			return 2.7
+		TYPE_SPECIAL_MINT:
+			return 3.4
+		TYPE_SPECIAL_WORKSHOP:
+			return 3.1
+		TYPE_SPECIAL_CITADEL:
+			return 3.6
 		_:
 			return MIN_BUILDING_DISTANCE
 
@@ -781,6 +974,102 @@ func _add_building(point: Vector2, rng: RandomNumberGenerator, building_type: in
 			_add_part(root, "windmill_tower", Vector3(0, tower_h * 0.5, 0), 1.0, parts)
 			_add_part(root, "windmill_roof", Vector3(0, tower_h + 0.55 * BUILDING_SCALE * 0.5, 0), 1.0, parts)
 			_add_windmill_blades(root, tower_h, parts)
+		TYPE_SPECIAL_BARRACKS:
+			_add_barracks_model(root, rng, parts)
+		TYPE_SPECIAL_BALLISTA:
+			_add_ballista_keep_model(root, rng, parts)
+		TYPE_SPECIAL_MINT:
+			_add_royal_mint_model(root, rng, parts)
+		TYPE_SPECIAL_WORKSHOP:
+			_add_siege_workshop_model(root, rng, parts)
+		TYPE_SPECIAL_CITADEL:
+			_add_citadel_model(root, rng, parts)
+
+# --- Royal Building models --------------------------------------------------
+
+func _add_barracks_model(root: Transform3D, rng: RandomNumberGenerator, parts: Array) -> void:
+	var bs := BUILDING_SCALE
+	var wall_h := 0.62 * bs
+	_add_part(root, "sp_wall_long", Vector3(0, wall_h * 0.5, 0), 1.0, parts)
+	_add_part(root, "sp_roof_red", Vector3(0, wall_h + 0.55 * bs * 0.5, 0), 1.0, parts)
+	_add_door_and_windows(root, Vector3(0, 0, 1), wall_h, 0.51 * bs, parts)
+	for side in [-1.0, 1.0]:
+		_add_part(root, "sp_banner_pole", Vector3(side * 0.92 * bs, 0.72 * bs, 0.46 * bs), 1.0, parts)
+		_add_part(root, "sp_banner_flag", Vector3(side * 1.12 * bs, 1.13 * bs, 0.46 * bs), 1.0, parts)
+		_add_rotated_part(root, "sp_sword_steel", Vector3(side * 0.62 * bs, 0.42 * bs, 0.62 * bs), Vector3(0.0, 0.0, side * 0.55), 1.0, parts)
+		_add_rotated_part(root, "sp_sword_steel", Vector3(side * 0.62 * bs, 0.42 * bs, 0.62 * bs), Vector3(0.0, 0.0, side * -0.55), 1.0, parts)
+	if rng.randf() < 0.6:
+		_add_part(root, "crate", Vector3(-0.55 * bs, 0.12 * bs, -0.58 * bs), 1.0, parts)
+
+func _add_ballista_keep_model(root: Transform3D, rng: RandomNumberGenerator, parts: Array) -> void:
+	var bs := BUILDING_SCALE
+	var wall_h := 1.35 * bs
+	_add_part(root, "sp_keep_wall", Vector3(0, wall_h * 0.5, 0), 1.0, parts)
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			_add_part(root, "sp_crenel", Vector3(sx * 0.31 * bs, wall_h + 0.06 * bs, sz * 0.31 * bs), 1.0, parts)
+	_add_part(root, "door", Vector3(0, 0.21 * bs, 0.43 * bs), 1.0, parts)
+	_add_part(root, "window", Vector3(0, 0.8 * bs, 0.43 * bs), 1.0, parts)
+	_add_part(root, "sp_ballista_post", Vector3(0, wall_h + 0.25 * bs, 0), 1.0, parts)
+	_add_rotated_part(root, "sp_ballista_arm", Vector3(0, wall_h + 0.5 * bs, 0), Vector3(0.0, 0.5, 0.0), 1.0, parts)
+	_add_rotated_part(root, "sp_ballista_arm", Vector3(0, wall_h + 0.5 * bs, 0), Vector3(0.0, -0.5, 0.0), 1.0, parts)
+	_add_part(root, "sp_bolt", Vector3(0, wall_h + 0.5 * bs, 0.35 * bs), 1.0, parts)
+	_add_part(root, "sp_banner_pole", Vector3(0.56 * bs, 0.85 * bs, 0.0), 1.0, parts)
+	_add_part(root, "sp_banner_flag", Vector3(0.77 * bs, 1.28 * bs, 0.0), 1.0, parts)
+	if rng.randf() < 0.5:
+		_add_part(root, "barrel", Vector3(-0.5 * bs, 0.13 * bs, 0.55 * bs), 1.0, parts)
+
+func _add_royal_mint_model(root: Transform3D, rng: RandomNumberGenerator, parts: Array) -> void:
+	var bs := BUILDING_SCALE
+	var base_h := 0.26 * bs
+	var wall_h := 0.62 * bs
+	_add_part(root, "sp_mint_base", Vector3(0, base_h * 0.5, 0), 1.0, parts)
+	_add_part(root, "sp_wall_long", Vector3(0, base_h + wall_h * 0.5, 0), 1.0, parts)
+	for i in 4:
+		var px: float = (-0.72 + float(i) * 0.48) * bs
+		_add_part(root, "sp_pillar_gold", Vector3(px, base_h + 0.39 * bs, 0.53 * bs), 1.0, parts)
+	_add_part(root, "sp_roof_purple", Vector3(0, base_h + wall_h + 0.55 * bs * 0.5, 0), 1.0, parts)
+	_add_part(root, "sp_dome_gold", Vector3(0, base_h + wall_h + 0.55 * bs + 0.18 * bs, 0), 1.0, parts)
+	_add_rotated_part(root, "sp_coin_gold", Vector3(0, base_h + wall_h * 0.58, 0.52 * bs), Vector3(PI * 0.5, 0.0, 0.0), 2.2, parts)
+	for side in [-1.0, 1.0]:
+		_add_part(root, "sp_coin_gold", Vector3(side * 0.8 * bs, base_h + 0.035 * bs, 0.55 * bs), 1.0, parts)
+		_add_part(root, "sp_coin_gold", Vector3(side * 0.8 * bs, base_h + 0.105 * bs, 0.55 * bs), 1.0, parts)
+		_add_part(root, "sp_coin_gold", Vector3(side * 0.8 * bs, base_h + 0.175 * bs, 0.55 * bs), 1.0, parts)
+	if rng.randf() < 0.5:
+		_add_part(root, "crate", Vector3(-0.74 * bs, 0.12 * bs, -0.52 * bs), 1.0, parts)
+
+func _add_siege_workshop_model(root: Transform3D, rng: RandomNumberGenerator, parts: Array) -> void:
+	var bs := BUILDING_SCALE
+	var wall_h := 0.58 * bs
+	_add_part(root, "sp_timber_wall", Vector3(0, wall_h * 0.5, 0), 1.0, parts)
+	_add_part(root, "sp_roof_orange", Vector3(0, wall_h + 0.55 * bs * 0.5, 0), 1.0, parts)
+	_add_door_and_windows(root, Vector3(0, 0, 1), wall_h, 0.47 * bs, parts)
+	for side in [-1.0, 1.0]:
+		_add_rotated_part(root, "sp_wheel_iron", Vector3(side * 0.94 * bs, 0.48 * bs, 0.0), Vector3(0.0, 0.0, PI * 0.5), 1.0, parts)
+	_add_part(root, "chimney", Vector3(0.55 * bs, wall_h + 0.3 * bs, -0.25 * bs), 1.0, parts)
+	_add_part(root, "sp_anvil_iron", Vector3(-0.38 * bs, 0.1 * bs, 0.74 * bs), 1.0, parts)
+	_add_part(root, "crate", Vector3(-0.78 * bs, 0.12 * bs, 0.62 * bs), 1.0, parts)
+	_add_part(root, "barrel", Vector3(0.78 * bs, 0.13 * bs, 0.64 * bs), 1.0, parts)
+	if rng.randf() < 0.5:
+		_add_rotated_part(root, "sp_ballista_arm", Vector3(0.7 * bs, 0.82 * bs, 0.3 * bs), Vector3(0.0, 0.4, 0.55), 1.0, parts)
+
+func _add_citadel_model(root: Transform3D, rng: RandomNumberGenerator, parts: Array) -> void:
+	var bs := BUILDING_SCALE
+	var wall_h := 0.95 * bs
+	var tower_h := 1.55 * bs
+	_add_part(root, "sp_citadel_wall", Vector3(0, wall_h * 0.5, 0), 1.0, parts)
+	_add_part(root, "sp_gate_wood", Vector3(0, 0.32 * bs, 0.485 * bs), 1.0, parts)
+	for side in [-1.0, 1.0]:
+		_add_part(root, "sp_tower_tall", Vector3(side * 0.68 * bs, tower_h * 0.5, 0.0), 1.0, parts)
+		_add_part(root, "sp_roof_slate", Vector3(side * 0.68 * bs, tower_h + 0.24 * bs, 0.0), 1.0, parts)
+		_add_part(root, "sp_banner_pole", Vector3(side * 0.28 * bs, wall_h + 0.42 * bs, 0.36 * bs), 1.0, parts)
+		_add_part(root, "sp_banner_flag", Vector3(side * 0.28 * bs + side * 0.2 * bs, wall_h + 0.82 * bs, 0.36 * bs), 1.0, parts)
+	if rng.randf() < 0.6:
+		_add_part(root, "sp_crenel", Vector3(0.0, wall_h + 0.06 * bs, 0.36 * bs), 1.0, parts)
+
+func _add_rotated_part(root: Transform3D, role: String, offset: Vector3, rotation: Vector3, scale_factor: float, parts: Array) -> void:
+	var basis := Basis.from_euler(rotation).scaled(Vector3.ONE * scale_factor)
+	_record_part(role, root * Transform3D(basis, offset), parts)
 
 func _add_part(root: Transform3D, role: String, offset: Vector3, scale_factor: float, parts: Array) -> void:
 	_record_part(role, root * Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * scale_factor), offset), parts)

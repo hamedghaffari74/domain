@@ -17,6 +17,7 @@ const TowerViewScene := preload("res://scenes/towers/tower.tscn")
 const DifficultyPresets := preload("res://scripts/core/difficulty.gd")
 const EnemyAIScript := preload("res://scripts/ai/enemy_ai.gd")
 const LevelLayoutScript := preload("res://scripts/levels/level_layout.gd")
+const RoyalBuildings := preload("res://scripts/campaign/royal_buildings.gd")
 ## Every AI-controlled faction. ENEMY2 only appears in levels 7+; the two
 ## enemies are hostile to the player and to each other (free-for-all).
 const ENEMY_OWNERS: Array[int] = [TowerData.Owner.ENEMY, TowerData.Owner.ENEMY2]
@@ -85,6 +86,9 @@ var _mp_snapshot_accum := 0.0
 var _mp_peer_gone_handled := false
 var _mp_crown_last_owner := -1
 var _production_rates: Dictionary = {}
+## Royal Buildings: Ballista strike damage at level start and its timer.
+var _royal_strike_level := 0
+var _royal_strike_timer: Timer = null
 
 func _ready() -> void:
 	_mp_active = has_node("/root/MultiplayerManager") and MultiplayerManager.is_in_match()
@@ -97,6 +101,8 @@ func _ready() -> void:
 	_layout = _load_layout()
 	_apply_layout()
 	_army_manager.setup(_tower_manager)
+	if not _mp_active:
+		_army_manager.player_speed_multiplier = CampaignManager.get_royal_march_speed_multiplier()
 	if _mp_active:
 		_setup_multiplayer_scene()
 	else:
@@ -104,7 +110,7 @@ func _ready() -> void:
 	var towers: Array = _tower_manager.get_towers()
 	_territory.build(towers)
 	_spawn_tower_views()
-	_city.build(_territory, towers)
+	_city.build(_territory, towers, _royal_city_types())
 	_scenery.build(_territory, towers)
 
 	_tower_manager.soldier_count_changed.connect(_on_soldier_count_changed)
@@ -130,6 +136,7 @@ func _ready() -> void:
 	AudioManager.play_music(&"gameplay")
 
 	_apply_difficulty()
+	_setup_royal_buildings()
 	_recalculate_capacities()
 	_update_hud()
 	_setup_crown_hunt()
@@ -412,7 +419,7 @@ func _on_tower_captured(tower_id: int, new_owner: int) -> void:
 func _on_territory_updated() -> void:
 	_recalculate_capacities()
 	var towers: Array = _tower_manager.get_towers()
-	_city.build(_territory, towers)
+	_city.build(_territory, towers, _royal_city_types())
 	_scenery.build(_territory, towers)
 	var cities: int = int(_territory.get_owner_city_count(_local_owner_type()))
 	if cities > _player_city_count and not _game_over:
@@ -449,6 +456,9 @@ func _recalculate_capacities() -> void:
 	var bonus: int = _tower_manager.config.capacity_bonus
 	var player_area: float = _territory.get_owner_area(TowerData.Owner.PLAYER)
 	var player_bonus := int(floor(player_area / area_per_bonus)) * bonus
+	if not _mp_active:
+		# Royal Citadel: extra garrison capacity on every owned tower.
+		player_bonus += CampaignManager.get_royal_capacity_bonus()
 	_tower_manager.set_owner_capacity(TowerData.Owner.PLAYER, base + player_bonus)
 	var enemy_areas: Dictionary = {}
 	for enemy_owner in ENEMY_OWNERS:
@@ -466,6 +476,9 @@ func _recalculate_production_rates(player_area: float, enemy_areas: Dictionary) 
 	var area_per_bonus: float = _tower_manager.config.area_per_production_bonus
 	var bonus: float = _tower_manager.config.production_bonus
 	var player_rate: float = base_rate + float(floor(player_area / area_per_bonus)) * bonus
+	if not _mp_active:
+		# Royal Barracks: faster soldier production for the player only.
+		player_rate *= CampaignManager.get_royal_production_multiplier()
 	_current_player_production_rate = player_rate
 	_production_rates[TowerData.Owner.PLAYER] = player_rate
 	_tower_manager.set_owner_production_rate(TowerData.Owner.PLAYER, player_rate)
@@ -493,6 +506,64 @@ func _update_hud() -> void:
 		"production": float(_production_rates.get(local_owner, _current_player_production_rate)),
 		"population": _territory.get_owner_population(local_owner),
 	})
+
+# --- Royal Buildings (permanent bonuses) ----------------------------------
+
+func _royal_city_types() -> Array:
+	if _mp_active:
+		return []
+	return CampaignManager.get_owned_royal_building_ids()
+
+func _setup_royal_buildings() -> void:
+	_royal_strike_level = 0
+	if _mp_active:
+		return
+	_royal_strike_level = CampaignManager.get_royal_strike_damage()
+	if _royal_strike_level > 0:
+		_royal_strike_timer = Timer.new()
+		_royal_strike_timer.name = "RoyalStrikeTimer"
+		_royal_strike_timer.wait_time = RoyalBuildings.STRIKE_INTERVAL
+		_royal_strike_timer.autostart = true
+		add_child(_royal_strike_timer)
+		_royal_strike_timer.timeout.connect(_on_royal_strike)
+
+## Royal Ballista Keep: every few seconds a bolt removes 1..10 soldiers
+## (building level) from the strongest enemy tower and shows a "-N" popup.
+func _on_royal_strike() -> void:
+	if _game_over or _mp_active or _royal_strike_level <= 0:
+		return
+	var result: Dictionary = _tower_manager.strike_enemy_soldiers(TowerData.Owner.PLAYER, _royal_strike_level)
+	var killed: int = int(result.get("killed", 0))
+	if killed <= 0:
+		return
+	var tower_id: int = int(result.get("tower_id", -1))
+	var tower = _tower_manager.get_tower(tower_id)
+	if tower == null:
+		return
+	var view = _tower_views.get(tower_id, null)
+	if view != null and view.has_method("flash_combat"):
+		view.flash_combat()
+	_spawn_floating_text(tower.world_position + Vector3(0.0, 2.75, 0.0), "-%d" % killed, Color(1.0, 0.86, 0.34))
+	AudioManager.play_sfx(&"combat")
+	_update_hud()
+
+func _spawn_floating_text(world_pos: Vector3, text: String, color: Color) -> void:
+	var label := Label3D.new()
+	label.text = text
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.font_size = 128
+	label.pixel_size = 0.009
+	label.outline_size = 30
+	label.outline_modulate = Color(0.18, 0.07, 0.02, 1.0)
+	label.modulate = color
+	label.no_depth_test = true
+	label.position = world_pos
+	add_child(label)
+	var tween := create_tween().set_parallel(true)
+	tween.tween_property(label, "position:y", world_pos.y + 1.15, 0.9).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	tween.tween_property(label, "modulate:a", 0.0, 0.9).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+	tween.tween_property(label, "outline_modulate:a", 0.0, 0.9)
+	tween.chain().tween_callback(label.queue_free)
 
 # --- Online 1v1 relay protocol --------------------------------------------
 
@@ -824,6 +895,8 @@ func _check_game_over() -> void:
 
 func _show_result(victory: bool, crown_defeat_reason: String = "") -> void:
 	_game_over = true
+	if _royal_strike_timer != null:
+		_royal_strike_timer.stop()
 	# Music fades out under the result jingle; Retry restarts the gameplay
 	# track and Continue/Back return to the menu track.
 	AudioManager.stop_music(0.8)

@@ -148,6 +148,27 @@ func _on_production_tick() -> void:
 			tower.soldier_count = new_count
 			soldier_count_changed.emit(tower.id, new_count)
 
+## Royal Ballista Keep strike: removes up to `amount` soldiers from the enemy
+## tower (non-neutral, not attacker-owned) holding the largest garrison.
+## Returns {"tower_id": int, "killed": int}; tower_id -1 when no target exists.
+func strike_enemy_soldiers(attacker_owner: int, amount: int) -> Dictionary:
+	if amount <= 0:
+		return {"tower_id": -1, "killed": 0}
+	var target = null
+	for tower in _towers:
+		if tower.owner_type == attacker_owner or tower.owner_type == TowerData.Owner.NEUTRAL:
+			continue
+		if tower.soldier_count <= 0:
+			continue
+		if target == null or tower.soldier_count > target.soldier_count:
+			target = tower
+	if target == null:
+		return {"tower_id": -1, "killed": 0}
+	var killed: int = mini(amount, target.soldier_count)
+	target.soldier_count -= killed
+	soldier_count_changed.emit(target.id, target.soldier_count)
+	return {"tower_id": target.id, "killed": killed}
+
 ## Starts a dispatch from source to target. By design only HALF of the
 ## soldiers currently in the source tower are sent (rounded down), so a
 ## tower always keeps a garrison. Returns false when the order is invalid

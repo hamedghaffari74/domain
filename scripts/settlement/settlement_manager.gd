@@ -316,12 +316,14 @@ func get_locked_plot_count(village_id: String = "") -> int:
 	return maxi(0, Config.plot_count(vid) - get_unlocked_plot_count(vid))
 
 func get_hourly_income(village_id: String = "") -> int:
-	return Config.plots_income(_plot_table(_resolve_village(village_id)))
+	var base: int = Config.plots_income(_plot_table(_resolve_village(village_id)))
+	# Royal Mint bonus applies to the whole village's coin income.
+	return int(round(float(base) * CampaignManager.get_royal_income_multiplier()))
 
 func get_total_hourly_income() -> int:
 	var total := 0
 	for village_id in Config.village_ids():
-		total += Config.plots_income(_plot_table(village_id))
+		total += get_hourly_income(village_id)
 	return total
 
 func get_pending_reward() -> int:

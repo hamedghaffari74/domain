@@ -41,6 +41,9 @@ var _rng := RandomNumberGenerator.new()
 ## Online guest: spawn moving soldiers as visuals only from host dispatch
 ## events; never take soldiers or resolve combat locally.
 var _visual_only := false
+## Royal Siege Workshop bonus: player soldiers march this much faster.
+## Kept at 1.0 for symmetric online matches and tests.
+var player_speed_multiplier := 1.0
 
 # MultiMesh batches per owner (created in _ready, hidden until needed).
 var _batch_root: Node3D
@@ -223,7 +226,10 @@ func _spawn_soldier(source_id: int, target_id: int, owner_type: int) -> void:
 	from_position.y = 0.0
 	to_position.y = 0.0
 	var soldier: Node3D = _get_soldier()
-	soldier.configure(owner_type, from_position, to_position, target_id, soldier_speed, null, _rng.randf_range(0.0, TAU))
+	var speed: float = soldier_speed
+	if owner_type == TowerData.Owner.PLAYER:
+		speed *= maxf(player_speed_multiplier, 0.1)
+	soldier.configure(owner_type, from_position, to_position, target_id, speed, null, _rng.randf_range(0.0, TAU))
 	_active.append(soldier)
 
 func _random_offset(min_radius: float, max_radius: float) -> Vector3:

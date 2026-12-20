@@ -17,6 +17,8 @@ const ShopPanel := preload("res://scripts/ui/shop_panel.gd")
 const OfflineRewardPopup := preload("res://scripts/settlement/offline_reward_popup.gd")
 const SettlementScene := preload("res://scenes/settlement/settlement.tscn")
 const MapAdButton := preload("res://scripts/ui/map_ad_button.gd")
+const RoyalBuildingsPanel := preload("res://scripts/ui/royal_buildings_panel.gd")
+const RoyalBuildingsIcon := preload("res://scripts/ui/royal_buildings_icon.gd")
 
 const SETTLEMENT_SCENE := "res://scenes/settlement/settlement.tscn"
 const BAR_HEIGHT := 76.0
@@ -50,6 +52,8 @@ var _toast_tween: Tween
 var _dev_button: Button
 var _coin_pill: Control
 var _shop: ShopPanel
+var _royal_button: Button
+var _royal_panel: RoyalBuildingsPanel
 ## Map rewarded-video button (shared by the Campaign and Crown Hunt maps).
 var _map_ad_button: MapAdButton
 var _map_ad_ready := false
@@ -94,6 +98,7 @@ func _ready() -> void:
 	_panel.play_requested.connect(_on_play_requested)
 	_panel.closed.connect(_on_overlay_closed)
 	_shop.closed.connect(_on_overlay_closed)
+	_royal_panel.closed.connect(_on_overlay_closed)
 	CampaignManager.progression_changed.connect(_on_progression_changed)
 	CampaignManager.wallet_changed.connect(_on_wallet_changed)
 	CampaignManager.cosmetics_changed.connect(_on_cosmetics_changed)
@@ -160,6 +165,8 @@ func _build() -> void:
 	_campaign_content.add_child(_panel)
 	_shop = ShopPanel.new()
 	_campaign_content.add_child(_shop)
+	_royal_panel = RoyalBuildingsPanel.new()
+	_campaign_content.add_child(_royal_panel)
 	_transition = ColorRect.new()
 	_transition.color = Color(0.03, 0.06, 0.03)
 	_transition.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -253,6 +260,22 @@ func _build_top_bar() -> void:
 	_shop_button.set_meta(&"ui_sound", &"")
 	_shop_button.pressed.connect(_on_shop_pressed)
 	row.add_child(_shop_button)
+	_royal_button = Button.new()
+	_royal_button.focus_mode = Control.FOCUS_NONE
+	_royal_button.custom_minimum_size = Vector2(58, 46)
+	_royal_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_royal_button.tooltip_text = "Royal Buildings: buy and upgrade permanent bonuses"
+	UiArt.style_button(_royal_button, Color(0.5, 0.32, 0.62), 16)
+	var royal_icon := RoyalBuildingsIcon.new()
+	royal_icon.set_anchors_preset(Control.PRESET_FULL_RECT)
+	royal_icon.offset_left = 6
+	royal_icon.offset_right = -6
+	royal_icon.offset_top = 3
+	royal_icon.offset_bottom = -4
+	_royal_button.add_child(royal_icon)
+	_royal_button.set_meta(&"ui_sound", &"")
+	_royal_button.pressed.connect(_on_royal_pressed)
+	row.add_child(_royal_button)
 	_medals = _counter(row, GameIcon.Kind.MEDAL, 2)
 	_coins = _counter(row, GameIcon.Kind.COIN, 0, false, true)
 	_gems = _counter(row, GameIcon.Kind.GEM, 0)
@@ -434,7 +457,7 @@ func _input(event: InputEvent) -> void:
 	if _settlement != null and _settlement.visible:
 		return
 	if event is InputEventScreenTouch:
-		if _panel.is_open() or _shop.is_open():
+		if _is_overlay_open():
 			return
 		var touch := event as InputEventScreenTouch
 		# Let the floating map ad button handle its own taps instead of
@@ -450,7 +473,7 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		return
 	if event is InputEventScreenDrag:
-		if _panel.is_open() or _shop.is_open():
+		if _is_overlay_open():
 			return
 		var drag := event as InputEventScreenDrag
 		if drag.index == _touch_index:
@@ -458,7 +481,7 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 
 func _on_view_input(event: InputEvent) -> void:
-	if _panel.is_open() or _shop.is_open():
+	if _is_overlay_open():
 		return
 	if OS.get_name() == "Android":
 		# Touch is handled in _input(); ignore emulated mouse press/motion from
@@ -598,7 +621,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
-		if _shop.is_open():
+		if _royal_panel.is_open():
+			_royal_panel.close_panel()
+		elif _shop.is_open():
 			_shop.close_panel()
 		elif _panel.is_open():
 			_panel.close_panel()
@@ -629,8 +654,11 @@ func _on_celebration_finished() -> void:
 	_celebration = {}
 	_map.refresh()
 
+func _is_overlay_open() -> bool:
+	return _panel.is_open() or _shop.is_open() or (_royal_panel != null and _royal_panel.is_open())
+
 func _set_overlay_pause() -> void:
-	var paused: bool = _panel.is_open() or _shop.is_open()
+	var paused: bool = _is_overlay_open()
 	_map.set_paused(paused)
 	_clouds.set_paused(paused)
 
@@ -706,6 +734,8 @@ func _switch_map(to_crown: bool) -> void:
 		_panel.close_panel()
 	if _shop.is_open():
 		_shop.close_panel()
+	if _royal_panel != null and _royal_panel.is_open():
+		_royal_panel.close_panel()
 	_map_crown = to_crown
 	CampaignManager.set_menu_crown_map(to_crown)
 	_celebration = {}
@@ -720,7 +750,17 @@ func _switch_map(to_crown: bool) -> void:
 func _on_shop_pressed() -> void:
 	if _panel.is_open():
 		_panel.close_panel()
+	if _royal_panel != null and _royal_panel.is_open():
+		_royal_panel.close_panel()
 	_shop.open()
+	_set_overlay_pause()
+
+func _on_royal_pressed() -> void:
+	if _panel.is_open():
+		_panel.close_panel()
+	if _shop.is_open():
+		_shop.close_panel()
+	_royal_panel.open()
 	_set_overlay_pause()
 
 ## New team color / pattern: rebake the map so the island tower markers and
@@ -926,6 +966,8 @@ func _open_settlement() -> void:
 		return
 	_opening_settlement = true
 	AudioManager.play_ui(&"confirm")
+	if _royal_panel != null and _royal_panel.is_open():
+		_royal_panel.close_panel()
 	if _shop.is_open():
 		_shop.close_panel()
 	if _panel.is_open():

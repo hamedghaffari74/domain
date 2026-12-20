@@ -16,6 +16,8 @@ signal progression_changed
 signal wallet_changed(coins: int, gems: int)
 ## Shop: a cosmetic (team color / pattern) was bought or equipped.
 signal cosmetics_changed
+## Royal Buildings: one was bought or upgraded (levels changed).
+signal royal_buildings_changed
 
 # Scripts are referenced via preload rather than their global class_name, so
 # this autoload resolves them even on a first headless run before Godot has
@@ -26,6 +28,7 @@ const RewardConfigScript := preload("res://scripts/campaign/reward_config.gd")
 const DifficultyPresets := preload("res://scripts/core/difficulty.gd")
 const Cosmetics := preload("res://scripts/campaign/cosmetics.gd")
 const TeamColors := preload("res://scripts/core/team_colors.gd")
+const RoyalBuildings := preload("res://scripts/campaign/royal_buildings.gd")
 
 const SAVE_PATH := "user://campaign_progress.json"
 const REWARD_CONFIG_PATH := "res://resources/configs/campaign_rewards.tres"
@@ -78,6 +81,8 @@ var _equipped_unit: String = Cosmetics.DEFAULT_UNIT
 ## live in this same save file so the whole game has one progress file and one
 ## crash-safe writer; CampaignManager only stores and returns them verbatim.
 var _extra_save: Dictionary = {}
+## Royal Buildings catalog id -> owned level (1..10); missing = not owned.
+var _royal_buildings: Dictionary = {}
 
 func _ready() -> void:
 	_reward_config = _load_reward_config()
@@ -698,6 +703,72 @@ func skip_tutorial() -> void:
 
 # --- Persistence -----------------------------------------------------------
 
+# --- Royal Buildings -------------------------------------------------------
+
+## Owned level (0 = not bought yet, 1..10 = built/upgraded).
+func get_royal_building_level(id: String) -> int:
+	if not RoyalBuildings.has_id(id):
+		return 0
+	return clampi(_as_int(_royal_buildings.get(id, 0), 0), 0, RoyalBuildings.MAX_LEVEL)
+
+func is_royal_building_owned(id: String) -> bool:
+	return get_royal_building_level(id) > 0
+
+func get_owned_royal_building_ids() -> Array[String]:
+	var ids: Array[String] = []
+	for id in RoyalBuildings.ORDER:
+		if get_royal_building_level(id) > 0:
+			ids.append(id)
+	return ids
+
+## Coins needed for the next buy/upgrade step; -1 when already max level.
+func get_royal_building_cost(id: String) -> int:
+	return RoyalBuildings.cost_for_next_level(id, get_royal_building_level(id))
+
+## Buys (level 0 -> 1) or upgrades (level -> level + 1, cap 10) one Royal
+## Building with coins. Returns
+## {ok, reason: "" | "unknown" | "max" | "coins", cost, level, upgraded}.
+func purchase_royal_building(id: String) -> Dictionary:
+	var result := {"ok": false, "reason": "unknown", "cost": 0, "level": 0, "upgraded": false}
+	if not RoyalBuildings.has_id(id):
+		return result
+	var current: int = get_royal_building_level(id)
+	result["level"] = current
+	if current >= RoyalBuildings.MAX_LEVEL:
+		result["reason"] = "max"
+		return result
+	var cost: int = RoyalBuildings.cost_for_next_level(id, current)
+	result["cost"] = cost
+	if _coins < cost:
+		result["reason"] = "coins"
+		return result
+	_coins -= cost
+	var new_level: int = current + 1
+	_royal_buildings[id] = new_level
+	_save_progress()
+	result["ok"] = true
+	result["reason"] = ""
+	result["level"] = new_level
+	result["upgraded"] = current > 0
+	wallet_changed.emit(_coins, _gems)
+	royal_buildings_changed.emit()
+	return result
+
+func get_royal_production_multiplier() -> float:
+	return 1.0 + float(RoyalBuildings.PERCENT_PER_LEVEL * get_royal_building_level(RoyalBuildings.ID_BARRACKS)) / 100.0
+
+func get_royal_income_multiplier() -> float:
+	return 1.0 + float(RoyalBuildings.PERCENT_PER_LEVEL * get_royal_building_level(RoyalBuildings.ID_MINT)) / 100.0
+
+func get_royal_march_speed_multiplier() -> float:
+	return 1.0 + float(RoyalBuildings.PERCENT_PER_LEVEL * get_royal_building_level(RoyalBuildings.ID_WORKSHOP)) / 100.0
+
+func get_royal_capacity_bonus() -> int:
+	return get_royal_building_level(RoyalBuildings.ID_CITADEL)
+
+func get_royal_strike_damage() -> int:
+	return get_royal_building_level(RoyalBuildings.ID_BALLISTA)
+
 # --- Shop cosmetics --------------------------------------------------------
 
 ## Free items (default color / plain pattern) are always owned.
@@ -843,6 +914,7 @@ func _reset_state() -> void:
 	_open_crown_panel_once = false
 	_menu_crown_map = false
 	_extra_save = {}
+	_royal_buildings = {}
 	_load_cosmetics({})
 
 func _save_progress() -> void:
@@ -859,6 +931,10 @@ func _save_progress() -> void:
 		"levels": _level_progress,
 		"cosmetics": {"owned": _owned_cosmetics, "color": _equipped_color, "pattern": _equipped_pattern, "tower": _equipped_tower, "unit": _equipped_unit},
 	}
+	# Royal Buildings are written only once something was bought, so saves
+	# that never used them keep their exact previous shape.
+	if not _royal_buildings.is_empty():
+		data["royal_buildings"] = _royal_buildings.duplicate(true)
 	# System-owned sections (settlement, ...) are written only once they exist,
 	# so a player who never opens the village keeps the exact old save file.
 	if not _extra_save.is_empty():
@@ -916,6 +992,17 @@ func _load_progress() -> void:
 	_refresh_unlocked_ids()
 	# Shop cosmetics (optional key; older saves keep the default look).
 	_load_cosmetics(parsed.get("cosmetics", {}))
+	# Royal Buildings (optional key; older saves own none).
+	_royal_buildings = {}
+	var royal_value: Variant = parsed.get("royal_buildings", {})
+	if typeof(royal_value) == TYPE_DICTIONARY:
+		for id_key in (royal_value as Dictionary):
+			var id := str(id_key)
+			if not RoyalBuildings.has_id(id):
+				continue
+			var level := clampi(_as_int((royal_value as Dictionary)[id_key], 0), 0, RoyalBuildings.MAX_LEVEL)
+			if level > 0:
+				_royal_buildings[id] = level
 	# Other systems' sections (optional key; missing on old saves).
 	_extra_save = {}
 	var extra_value: Variant = parsed.get("extra", {})
