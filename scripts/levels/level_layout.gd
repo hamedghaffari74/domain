@@ -11,8 +11,10 @@ extends Resource
 ## CampaignManager discovers it automatically; no code or menu change.
 
 ## Level objective. CONQUEST = capture every tower; CROWN_HUNT = capture and
-## hold the designated Crown Tower for `crown_hold_seconds`.
-enum Objective { CONQUEST, CROWN_HUNT }
+## hold the designated Crown Tower for `crown_hold_seconds`; IRONWALL_SIEGE =
+## break through layered walls and hold the enemy Citadel (while defending
+## your own Camp Keep) for `citadel_hold_seconds`.
+enum Objective { CONQUEST, CROWN_HUNT, IRONWALL_SIEGE }
 
 ## Playable ground size in world units (x = width, y = depth). Walls, water,
 ## camera framing, territory bounds and scenery all follow this value.
@@ -28,6 +30,15 @@ enum Objective { CONQUEST, CROWN_HUNT }
 @export var crown_tower_id: int = -1
 ## Crown Hunt: seconds the player must hold the crown continuously to win.
 @export var crown_hold_seconds: float = 15.0
+## Ironwall Siege: enemy Citadel tower id (capture + hold to win).
+@export var citadel_tower_id: int = -1
+## Ironwall Siege: player Camp Keep tower id (defend it; enemy holding it wins).
+@export var camp_tower_id: int = -1
+## Ironwall Siege: seconds either side must hold the opposing base to win.
+@export var citadel_hold_seconds: float = 9.0
+## Ironwall Siege: optional display names for wall layers, indexed from 1
+## (player side) to N (enemy side). Empty = generated names.
+@export var siege_layer_names: PackedStringArray = PackedStringArray()
 ## Optional GameConfig balance override for this level. Empty = the shared
 ## resources/configs/game_config.tres.
 @export var config: Resource
@@ -47,3 +58,6 @@ enum Objective { CONQUEST, CROWN_HUNT }
 
 func is_crown_hunt() -> bool:
 	return objective == Objective.CROWN_HUNT
+
+func is_ironwall_siege() -> bool:
+	return objective == Objective.IRONWALL_SIEGE

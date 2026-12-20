@@ -23,6 +23,7 @@ const LoadingScreen := preload("res://scripts/ui/loading_screen.gd")
 
 const SETTLEMENT_SCENE := "res://scenes/settlement/settlement.tscn"
 const LEVEL_SCENE_PATH := "res://scenes/levels/level.tscn"
+enum MapMode { CAMPAIGN, CROWN, IRONWALL }
 ## Minimum time the loading page stays visible so it never flashes abruptly.
 const LEVEL_LOAD_MIN_TIME := 0.55
 const BAR_HEIGHT := 76.0
@@ -43,13 +44,17 @@ var _coins: Label
 var _gems: Label
 var _medals: Label
 var _crown_count_label: Label
+var _ironwall_count_label: Label
 var _village_button: Button
 var _shop_button: Button
 var _campaign_tab: Button
 var _crown_tab: Button
+var _ironwall_tab: Button
 var _title_label: Label
 var _campaign_pills: Array[Control] = []
 var _crown_pill: Control
+var _ironwall_pill: Control
+var _gems_pill: Control
 var _toast: Label
 var _toast_tween: Tween
 ## TEMPORARY developer button (debug runs only): toggles unlock-all for testing.
@@ -74,7 +79,8 @@ var _loading_force_sync := false
 var _loading_elapsed := 0.0
 var _loading_level_id := 1
 var _loading_difficulty := 1
-var _loading_crown := false
+var _loading_mode: int = MapMode.CAMPAIGN
+var _loading_resume := true
 var _loading_progress: Array = []
 var _transition: ColorRect
 ## All campaign-map widgets live under this container so they can be hidden
@@ -84,7 +90,7 @@ var _campaign_content: Control
 ## visit so round trips are instant instead of reloading both scenes.
 var _settlement: Control = null
 var _opening_settlement := false
-var _map_crown := false
+var _map_mode: int = MapMode.CAMPAIGN
 var _reveal_started := false
 var _reveal_gen := 0
 var _transition_tween: Tween
@@ -108,16 +114,27 @@ func _ready() -> void:
 	_map.celebration_finished.connect(_on_celebration_finished)
 	_map.map_ready.connect(_on_map_ready)
 	_panel.play_requested.connect(_on_play_requested)
+	_panel.restart_requested.connect(_on_restart_requested)
 	_panel.closed.connect(_on_overlay_closed)
 	_shop.closed.connect(_on_overlay_closed)
 	_royal_panel.closed.connect(_on_overlay_closed)
 	CampaignManager.progression_changed.connect(_on_progression_changed)
 	CampaignManager.wallet_changed.connect(_on_wallet_changed)
 	CampaignManager.cosmetics_changed.connect(_on_cosmetics_changed)
-	var open_crown: bool = CampaignManager.consume_open_crown_panel() or CampaignManager.is_menu_crown_map()
-	_map_crown = open_crown
-	CampaignManager.set_menu_crown_map(_map_crown)
-	_celebration = {} if _map_crown else CampaignManager.consume_celebration()
+	var open_mode: int = MapMode.CAMPAIGN
+	if CampaignManager.consume_open_ironwall_panel() or CampaignManager.is_menu_ironwall_map():
+		open_mode = MapMode.IRONWALL
+	elif CampaignManager.consume_open_crown_panel() or CampaignManager.is_menu_crown_map():
+		open_mode = MapMode.CROWN
+	_map_mode = open_mode
+	if _map_mode == MapMode.IRONWALL:
+		CampaignManager.set_menu_ironwall_map(true)
+	elif _map_mode == MapMode.CROWN:
+		CampaignManager.set_menu_crown_map(true)
+	else:
+		CampaignManager.set_menu_crown_map(false)
+		CampaignManager.set_menu_ironwall_map(false)
+	_celebration = {} if _map_mode != MapMode.CAMPAIGN else CampaignManager.consume_celebration()
 	_apply_map_mode()
 	_update_map_ad_button()
 	_connect_map_ad_signals()
@@ -228,7 +245,7 @@ func _build_top_bar() -> void:
 	_campaign_tab.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_campaign_tab.tooltip_text = "Switch to the Campaign map"
 	_campaign_tab.set_meta(&"ui_sound", &"select")
-	_campaign_tab.pressed.connect(_on_tab_pressed.bind(false))
+	_campaign_tab.pressed.connect(_on_tab_pressed.bind(MapMode.CAMPAIGN))
 	_attach_nav_icon(_campaign_tab, NavIcon.Kind.CAMPAIGN)
 	row.add_child(_campaign_tab)
 	_crown_tab = Button.new()
@@ -237,9 +254,18 @@ func _build_top_bar() -> void:
 	_crown_tab.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_crown_tab.tooltip_text = "Switch to the Crown Hunt map"
 	_crown_tab.set_meta(&"ui_sound", &"select")
-	_crown_tab.pressed.connect(_on_tab_pressed.bind(true))
+	_crown_tab.pressed.connect(_on_tab_pressed.bind(MapMode.CROWN))
 	_attach_nav_icon(_crown_tab, NavIcon.Kind.CROWN)
 	row.add_child(_crown_tab)
+	_ironwall_tab = Button.new()
+	_ironwall_tab.focus_mode = Control.FOCUS_NONE
+	_ironwall_tab.custom_minimum_size = Vector2(58, 46)
+	_ironwall_tab.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_ironwall_tab.tooltip_text = "Switch to the Ironwall Siege map"
+	_ironwall_tab.set_meta(&"ui_sound", &"select")
+	_ironwall_tab.pressed.connect(_on_tab_pressed.bind(MapMode.IRONWALL))
+	_attach_nav_icon(_ironwall_tab, NavIcon.Kind.IRONWALL)
+	row.add_child(_ironwall_tab)
 	_village_button = Button.new()
 	_village_button.focus_mode = Control.FOCUS_NONE
 	_village_button.custom_minimum_size = Vector2(58, 46)
@@ -293,9 +319,10 @@ func _build_top_bar() -> void:
 	_royal_button.pressed.connect(_on_royal_pressed)
 	row.add_child(_royal_button)
 	_medals = _counter(row, GameIcon.Kind.MEDAL, 2)
-	_coins = _counter(row, GameIcon.Kind.COIN, 0, false, true)
-	_gems = _counter(row, GameIcon.Kind.GEM, 0)
-	_crown_count_label = _counter(row, GameIcon.Kind.CROWN, 0, true)
+	_coins = _counter(row, GameIcon.Kind.COIN, 0, "", true)
+	_gems = _counter(row, GameIcon.Kind.GEM, 0, "gems")
+	_crown_count_label = _counter(row, GameIcon.Kind.CROWN, 0, "crown")
+	_ironwall_count_label = _counter(row, GameIcon.Kind.IRONWALL, 0, "ironwall")
 	_update_top_bar()
 
 func _build_map_ad_button() -> void:
@@ -324,7 +351,7 @@ func _attach_nav_icon(button: Button, kind: int) -> void:
 	icon.offset_top = 4
 	icon.offset_bottom = -5
 
-func _counter(parent: Control, kind: int, tier: int, crown_pill: bool = false, coin_pill: bool = false) -> Label:
+func _counter(parent: Control, kind: int, tier: int, special_pill: String = "", coin_pill: bool = false) -> Label:
 	var pill := PanelContainer.new()
 	var box := UiArt.panel_style(Color(0.36, 0.24, 0.14, 0.92), Color(0.25, 0.16, 0.08), 16, 2)
 	box.shadow_size = 0
@@ -335,11 +362,16 @@ func _counter(parent: Control, kind: int, tier: int, crown_pill: bool = false, c
 	pill.add_theme_stylebox_override("panel", box)
 	pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	parent.add_child(pill)
-	if crown_pill:
+	if special_pill == "crown":
 		_crown_pill = pill
 		pill.visible = false
+	elif special_pill == "ironwall":
+		_ironwall_pill = pill
+		pill.visible = false
+	elif special_pill == "gems":
+		_gems_pill = pill
 	elif coin_pill:
-		# The coin wallet stays visible on both maps because the map video ad
+		# The coin wallet stays visible on every map because the map video ad
 		# rewards coins and updates this counter.
 		_coin_pill = pill
 	else:
@@ -359,34 +391,59 @@ func _counter(parent: Control, kind: int, tier: int, crown_pill: bool = false, c
 	return l
 
 func _apply_map_mode() -> void:
-	var levels: Array = CampaignManager.get_crown_level_list() if _map_crown else CampaignManager.get_level_list()
-	_map.setup(levels, _map_crown)
+	var levels: Array = CampaignManager.get_level_list()
+	if _map_mode == MapMode.CROWN:
+		levels = CampaignManager.get_crown_level_list()
+	elif _map_mode == MapMode.IRONWALL:
+		levels = CampaignManager.get_ironwall_level_list()
+	_map.setup(levels, _map_mode)
 	_map.hover_id = -1
 	_map.hover_settlement = false
-	_bg.color = Color(0.28, 0.19, 0.36) if _map_crown else Color(0.46, 0.72, 0.32)
+	if _map_mode == MapMode.CROWN:
+		_bg.color = Color(0.28, 0.19, 0.36)
+	elif _map_mode == MapMode.IRONWALL:
+		_bg.color = Color(0.22, 0.2, 0.17)
+	else:
+		_bg.color = Color(0.46, 0.72, 0.32)
 	_update_top_bar()
 	_update_wallet()
 
 func _update_top_bar() -> void:
 	if _title_label == null:
 		return
-	_title_label.text = "Crown Hunt" if _map_crown else "Campaign"
+	var is_campaign: bool = _map_mode == MapMode.CAMPAIGN
+	var is_crown: bool = _map_mode == MapMode.CROWN
+	var is_ironwall: bool = _map_mode == MapMode.IRONWALL
+	if is_ironwall:
+		_title_label.text = "Ironwall Siege"
+	elif is_crown:
+		_title_label.text = "Crown Hunt"
+	else:
+		_title_label.text = "Campaign"
 	if _village_button != null:
-		_village_button.visible = not _map_crown
+		_village_button.visible = is_campaign
 	if _shop_button != null:
-		_shop_button.visible = not _map_crown
+		_shop_button.visible = is_campaign
 	if _dev_button != null:
-		_dev_button.visible = not _map_crown
+		_dev_button.visible = is_campaign
 	for pill in _campaign_pills:
-		pill.visible = not _map_crown
+		pill.visible = is_campaign
+	if _gems_pill != null:
+		_gems_pill.visible = is_campaign or is_ironwall
 	if _crown_pill != null:
-		_crown_pill.visible = _map_crown
+		_crown_pill.visible = is_crown
+	if _ironwall_pill != null:
+		_ironwall_pill.visible = is_ironwall
+	var inactive_color := Color(0.4, 0.34, 0.27)
 	if _campaign_tab != null:
-		var camp_color: Color = Color(0.4, 0.34, 0.27) if _map_crown else Color(0.36, 0.66, 0.32)
+		var camp_color: Color = Color(0.36, 0.66, 0.32) if is_campaign else inactive_color
 		UiArt.style_button(_campaign_tab, camp_color, 15)
 	if _crown_tab != null:
-		var crown_color: Color = Color(0.4, 0.34, 0.27) if not _map_crown else Color(0.62, 0.36, 0.78)
+		var crown_color: Color = Color(0.62, 0.36, 0.78) if is_crown else inactive_color
 		UiArt.style_button(_crown_tab, crown_color, 15)
+	if _ironwall_tab != null:
+		var ironwall_color: Color = Color(0.72, 0.48, 0.22) if is_ironwall else inactive_color
+		UiArt.style_button(_ironwall_tab, ironwall_color, 15)
 
 # --- Scrolling -------------------------------------------------------------
 
@@ -405,10 +462,18 @@ func _layout() -> void:
 ## Glides to the latest level (or the level just won) when the map opens.
 func _open_focus() -> void:
 	var focus_id: int
-	if _map_crown:
+	if _map_mode == MapMode.CROWN:
 		focus_id = CampaignManager.get_current_crown_id()
 		if focus_id < 1 or CampaignManager.get_crown_level(focus_id) == null:
 			focus_id = 1
+	elif _map_mode == MapMode.IRONWALL:
+		focus_id = CampaignManager.get_current_ironwall_id()
+		if focus_id < 1 or CampaignManager.get_ironwall_level(focus_id) == null:
+			focus_id = 1
+			for iw_level in CampaignManager.get_ironwall_level_list():
+				if not CampaignManager.is_ironwall_level_cleared_any(iw_level.id):
+					focus_id = iw_level.id
+					break
 	else:
 		focus_id = CampaignManager.get_focus_level_id()
 		if not _celebration.is_empty():
@@ -416,7 +481,7 @@ func _open_focus() -> void:
 	var target := _target_for(focus_id)
 	_scroll = _clamp(target + _view.size.y * 0.35)
 	_glide_to(target)
-	if not _map_crown and not _celebration.is_empty():
+	if _map_mode == MapMode.CAMPAIGN and not _celebration.is_empty():
 		get_tree().create_timer(0.5).timeout.connect(_start_celebration)
 
 func _target_for(id: int) -> float:
@@ -599,7 +664,7 @@ func _update_hover(view_pos: Vector2) -> void:
 		return
 	var id: int = _map.level_at(map_pos)
 	_map.hover_id = id
-	var clickable: bool = id != -1 and (_map_crown or CampaignManager.is_level_unlocked(id))
+	var clickable: bool = id != -1 and (_map_mode != MapMode.CAMPAIGN or CampaignManager.is_level_unlocked(id))
 	_view.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND if clickable else Control.CURSOR_ARROW
 
 func _click(view_pos: Vector2) -> void:
@@ -610,10 +675,16 @@ func _click(view_pos: Vector2) -> void:
 	var id: int = _map.level_at(map_pos)
 	if id == -1:
 		return
-	if _map_crown:
+	if _map_mode == MapMode.CROWN:
 		var crown_level := CampaignManager.get_crown_level(id)
 		if crown_level != null:
-			_panel.open(crown_level, true)
+			_panel.open(crown_level, true, false)
+			_set_overlay_pause()
+		return
+	if _map_mode == MapMode.IRONWALL:
+		var ironwall_level := CampaignManager.get_ironwall_level(id)
+		if ironwall_level != null:
+			_panel.open(ironwall_level, false, true)
 			_set_overlay_pause()
 		return
 	var level := CampaignManager.get_level(id)
@@ -650,15 +721,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			_shop.close_panel()
 		elif _panel.is_open():
 			_panel.close_panel()
-		elif _map_crown:
-			_switch_map(false)
+		elif _map_mode != MapMode.CAMPAIGN:
+			_switch_map(MapMode.CAMPAIGN)
 		else:
 			_on_back_pressed()
 
 # --- Celebration, wallet, navigation ---------------------------------------
 
 func _start_celebration() -> void:
-	if _map_crown or _celebration.is_empty() or not is_inside_tree():
+	if _map_mode != MapMode.CAMPAIGN or _celebration.is_empty() or not is_inside_tree():
 		return
 	_map.play_celebration(_celebration)
 	var unlocked_id: int = int(_celebration.get("unlocked_level_id", -1))
@@ -717,38 +788,61 @@ func _begin_reveal() -> void:
 func _on_play_requested(level_id: int, difficulty: int) -> void:
 	if _loading_active:
 		return
-	if _map_crown:
+	if _map_mode == MapMode.CROWN:
 		if CampaignManager.get_crown_level(level_id) == null:
 			return
-		_begin_level_loading(level_id, difficulty, true)
+		_begin_level_loading(level_id, difficulty, MapMode.CROWN, true)
+		return
+	if _map_mode == MapMode.IRONWALL:
+		if CampaignManager.get_ironwall_level(level_id) == null:
+			return
+		_begin_level_loading(level_id, difficulty, MapMode.IRONWALL, true)
 		return
 	if not CampaignManager.is_difficulty_unlocked(level_id, difficulty):
 		return # Locked levels / difficulties must never start.
-	_begin_level_loading(level_id, difficulty, false)
+	_begin_level_loading(level_id, difficulty, MapMode.CAMPAIGN, false)
+
+## Ironwall "Restart": discard the paused snapshot and load the stage fresh.
+func _on_restart_requested(level_id: int, difficulty: int) -> void:
+	if _loading_active or _map_mode != MapMode.IRONWALL:
+		return
+	if CampaignManager.get_ironwall_level(level_id) == null:
+		return
+	if _panel.is_open():
+		_panel.close_panel()
+	_begin_level_loading(level_id, difficulty, MapMode.IRONWALL, false)
 
 ## Shows the full-screen loading page first, loads the level scene in a
 ## background thread, then switches scenes so Play never looks frozen.
-func _begin_level_loading(level_id: int, difficulty: int, crown: bool) -> void:
+func _begin_level_loading(level_id: int, difficulty: int, mode: int = MapMode.CAMPAIGN, resume: bool = false) -> void:
 	_loading_active = true
 	_loading_force_sync = false
 	_loading_elapsed = 0.0
 	_loading_level_id = level_id
 	_loading_difficulty = difficulty
-	_loading_crown = crown
+	_loading_mode = mode
+	_loading_resume = resume
 	_loading_progress = []
 	var level_title := ""
 	var tag := ""
-	if crown:
+	if mode == MapMode.CROWN:
 		var crown_level = CampaignManager.get_crown_level(level_id)
 		level_title = crown_level.get_title() if crown_level != null else "Crown %d" % level_id
 		tag = "CROWN %d" % level_id
+	elif mode == MapMode.IRONWALL:
+		var ironwall_level = CampaignManager.get_ironwall_level(level_id)
+		level_title = ironwall_level.get_title() if ironwall_level != null else "Ironwall %d" % level_id
+		tag = "IRONWALL %d" % level_id
 	else:
 		var level = CampaignManager.get_level(level_id)
 		level_title = level.get_title() if level != null else "Level %d" % level_id
 		tag = "LEVEL %d" % level_id
-	_loading_screen.begin_loading(level_title, "%s  •  %s" % [tag, Difficulty.label_for(difficulty)])
+	var subtitle := "%s  •  %s" % [tag, Difficulty.label_for(difficulty)]
+	if mode == MapMode.IRONWALL and resume and CampaignManager.has_ironwall_in_progress(level_id, difficulty):
+		subtitle += "  •  Resume"
+	_loading_screen.begin_loading(level_title, subtitle)
 	AudioManager.play_ui(&"open")
-	var err: int = ResourceLoader.load_threaded_request(LEVEL_SCENE_PATH, "PackedScene")
+	var err: int = ResourceLoader.load_threaded_request(LEVEL_SCENE_PATH, "PackedScene", true)
 	if err != OK:
 		# Fall back to the regular synchronous loader; the page still appears.
 		_loading_force_sync = true
@@ -778,8 +872,10 @@ func _commit_level_loading(packed: PackedScene) -> void:
 		return
 	_loading_active = false
 	var started: bool
-	if _loading_crown:
+	if _loading_mode == MapMode.CROWN:
 		started = CampaignManager.start_crown_level(_loading_level_id, _loading_difficulty, packed)
+	elif _loading_mode == MapMode.IRONWALL:
+		started = CampaignManager.start_ironwall_level(_loading_level_id, _loading_difficulty, packed, _loading_resume)
 	else:
 		started = CampaignManager.start_level(_loading_level_id, _loading_difficulty, packed)
 	if not started:
@@ -801,6 +897,8 @@ func _update_wallet() -> void:
 	_medals.text = "%d/%d" % [CampaignManager.get_total_medal_count(), CampaignManager.get_max_medal_count()]
 	if _crown_count_label != null:
 		_crown_count_label.text = "%d/%d" % [CampaignManager.get_crown_cleared_count(), CampaignManager.get_crown_max_clears()]
+	if _ironwall_count_label != null:
+		_ironwall_count_label.text = "%d/%d" % [CampaignManager.get_ironwall_cleared_count(), CampaignManager.get_ironwall_max_clears()]
 
 func _show_toast(text: String) -> void:
 	_toast.text = text
@@ -811,11 +909,11 @@ func _show_toast(text: String) -> void:
 	_toast_tween.tween_interval(1.4)
 	_toast_tween.tween_property(_toast, "modulate:a", 0.0, 0.4)
 
-func _on_tab_pressed(to_crown: bool) -> void:
-	_switch_map(to_crown)
+func _on_tab_pressed(mode: int) -> void:
+	_switch_map(mode)
 
-func _switch_map(to_crown: bool) -> void:
-	if _map_crown == to_crown or _opening_settlement:
+func _switch_map(mode: int) -> void:
+	if _map_mode == mode or _opening_settlement:
 		return
 	AudioManager.play_ui(&"select")
 	if _panel.is_open():
@@ -824,8 +922,14 @@ func _switch_map(to_crown: bool) -> void:
 		_shop.close_panel()
 	if _royal_panel != null and _royal_panel.is_open():
 		_royal_panel.close_panel()
-	_map_crown = to_crown
-	CampaignManager.set_menu_crown_map(to_crown)
+	_map_mode = mode
+	if mode == MapMode.CROWN:
+		CampaignManager.set_menu_crown_map(true)
+	elif mode == MapMode.IRONWALL:
+		CampaignManager.set_menu_ironwall_map(true)
+	else:
+		CampaignManager.set_menu_crown_map(false)
+		CampaignManager.set_menu_ironwall_map(false)
 	_celebration = {}
 	_begin_reveal_wait(1.0)
 	_apply_map_mode()
@@ -1050,7 +1154,7 @@ func _map_ad_error_text(message: String) -> String:
 ## reloading both scenes, so returning to the already-baked map is instant and
 ## never stalls/rebakes.
 func _open_settlement() -> void:
-	if _opening_settlement or _map_crown:
+	if _opening_settlement or _map_mode != MapMode.CAMPAIGN:
 		return
 	_opening_settlement = true
 	AudioManager.play_ui(&"confirm")
@@ -1098,7 +1202,7 @@ func _on_settlement_closed() -> void:
 ## Fallback welcome-back popup when the game bypasses the main menu (direct
 ## scene launch or a test). The main menu normally offers it first.
 func _maybe_show_offline_reward() -> void:
-	if _map_crown:
+	if _map_mode != MapMode.CAMPAIGN:
 		return
 	if not SettlementManager.has_pending_reward():
 		return

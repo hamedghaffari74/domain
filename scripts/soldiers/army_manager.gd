@@ -269,3 +269,89 @@ func get_queued_soldier_count() -> int:
 
 func get_pool_size() -> int:
 	return _pool.size()
+
+## Serializable mid-battle state (Ironwall Siege pause/resume): spawn queues
+## not yet emptied and every soldier currently marching.
+func get_snapshot() -> Dictionary:
+	var queues: Array = []
+	for queue in _queues:
+		if bool(queue.get("visual", false)):
+			continue
+		queues.append({
+			"source_id": int(queue.get("source_id", -1)),
+			"target_id": int(queue.get("target_id", -1)),
+			"owner_type": int(queue.get("owner_type", 0)),
+			"remaining": int(queue.get("remaining", 0)),
+			"accum": float(queue.get("accum", 0.0)),
+		})
+	var soldiers: Array = []
+	for soldier in _active:
+		if soldier == null or not is_instance_valid(soldier):
+			continue
+		var pos: Vector3 = (soldier as Node3D).position
+		var target_pos: Vector3 = soldier.target_position
+		soldiers.append({
+			"owner_type": int(soldier.owner_type),
+			"target_id": int(soldier.target_tower_id),
+			"position": [pos.x, pos.y, pos.z],
+			"target_position": [target_pos.x, target_pos.y, target_pos.z],
+			"speed": float(soldier.speed),
+			"walk_phase": float(soldier.walk_phase),
+		})
+	return {"queues": queues, "soldiers": soldiers}
+
+## Restores a snapshot from get_snapshot(). Called once while the level scene
+## is being rebuilt, before the first frame of gameplay.
+func restore_snapshot(data: Dictionary) -> void:
+	_queues.clear()
+	for soldier in _active:
+		if soldier != null and is_instance_valid(soldier):
+			soldier.deactivate()
+			_pool.append(soldier)
+	_active.clear()
+	var queues_value: Variant = data.get("queues", [])
+	if typeof(queues_value) == TYPE_ARRAY:
+		for item in (queues_value as Array):
+			if typeof(item) != TYPE_DICTIONARY:
+				continue
+			var q: Dictionary = item
+			var remaining: int = int(q.get("remaining", 0))
+			if remaining <= 0:
+				continue
+			_queues.append({
+				"source_id": int(q.get("source_id", -1)),
+				"target_id": int(q.get("target_id", -1)),
+				"owner_type": int(q.get("owner_type", 0)),
+				"remaining": remaining,
+				"accum": float(q.get("accum", 0.0)),
+			})
+	var soldiers_value: Variant = data.get("soldiers", [])
+	if typeof(soldiers_value) == TYPE_ARRAY:
+		for item in (soldiers_value as Array):
+			if typeof(item) != TYPE_DICTIONARY:
+				continue
+			var s: Dictionary = item
+			var target_id: int = int(s.get("target_id", -1))
+			if target_id < 0:
+				continue
+			var pos: Vector3 = _vec3_from_snapshot(s.get("position", null), Vector3.ZERO)
+			var target_pos: Vector3 = _vec3_from_snapshot(s.get("target_position", null), pos)
+			var soldier: Node3D = _get_soldier()
+			soldier.configure(
+				int(s.get("owner_type", 0)),
+				pos,
+				target_pos,
+				target_id,
+				float(s.get("speed", soldier_speed)),
+				null,
+				float(s.get("walk_phase", 0.0))
+			)
+			_active.append(soldier)
+
+static func _vec3_from_snapshot(value: Variant, fallback: Vector3) -> Vector3:
+	if typeof(value) == TYPE_VECTOR3:
+		return value
+	if typeof(value) == TYPE_ARRAY and (value as Array).size() >= 3:
+		var a: Array = value
+		return Vector3(float(a[0]), float(a[1]), float(a[2]))
+	return fallback

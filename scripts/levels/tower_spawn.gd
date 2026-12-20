@@ -12,3 +12,12 @@ extends Resource
 @export var position: Vector2 = Vector2.ZERO
 ## Starting garrison. Enemy towers are overridden by the difficulty preset.
 @export var soldiers: int = 5
+## Ironwall Siege tower role. Values match TowerData.Role.
+## 0 Normal, 1 Gate keep, 2 Wall/flank tower, 3 Citadel (enemy base), 4 Camp (player base).
+@export_enum("Normal", "Gate", "Wall", "Citadel", "Camp") var role: int = 0
+## Ironwall Siege layer (0 = player camp, 1..N = wall layers, N+1 = enemy citadel).
+@export var layer_index: int = 0
+## Optional starting capacity override (0 = use the shared GameConfig base
+## capacity). Used by heavy neutral gate keeps so their garrison can exceed
+## the normal 20-soldier cap.
+@export var capacity: int = 0

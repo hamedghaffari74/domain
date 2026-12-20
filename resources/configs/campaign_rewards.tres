@@ -9,3 +9,6 @@ coins_per_level = PackedInt32Array(10, 20, 35)
 gems = PackedInt32Array(0, 0, 1)
 map_ad_base_coins = 200
 map_ad_coins_per_clear = PackedInt32Array(20, 30, 40)
+ironwall_base_coins = PackedInt32Array(80, 160, 280)
+ironwall_coins_per_level = PackedInt32Array(10, 20, 35)
+ironwall_gems = PackedInt32Array(0, 1, 2)

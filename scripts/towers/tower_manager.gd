@@ -148,15 +148,18 @@ func _on_production_tick() -> void:
 			tower.soldier_count = new_count
 			soldier_count_changed.emit(tower.id, new_count)
 
-## Royal Ballista Keep strike: removes up to `amount` soldiers from the enemy
-## tower (non-neutral, not attacker-owned) holding the largest garrison.
+## Royal Ballista Keep strike: removes up to `amount` soldiers from the
+## non-friendly, not attacker-owned tower (enemy or, when `include_neutral`
+## is true, neutral gate/wall towers) holding the largest garrison.
 ## Returns {"tower_id": int, "killed": int}; tower_id -1 when no target exists.
-func strike_enemy_soldiers(attacker_owner: int, amount: int) -> Dictionary:
+func strike_enemy_soldiers(attacker_owner: int, amount: int, include_neutral: bool = false) -> Dictionary:
 	if amount <= 0:
 		return {"tower_id": -1, "killed": 0}
 	var target = null
 	for tower in _towers:
-		if tower.owner_type == attacker_owner or tower.owner_type == TowerData.Owner.NEUTRAL:
+		if tower.owner_type == attacker_owner:
+			continue
+		if tower.owner_type == TowerData.Owner.NEUTRAL and not include_neutral:
 			continue
 		if tower.soldier_count <= 0:
 			continue
@@ -304,7 +307,12 @@ func _build_towers_from_layout(layout: Resource) -> Array:
 		if spawn == null:
 			continue
 		var point: Vector2 = spawn.position
-		list.append(_make_tower(int(spawn.id), int(spawn.owner_type), Vector3(point.x, 0.0, point.y), int(spawn.soldiers), base_capacity))
+		var spawn_capacity: int = int(spawn.get("capacity")) if spawn.get("capacity") != null else 0
+		var tower_capacity: int = spawn_capacity if spawn_capacity > 0 else base_capacity
+		var tower = _make_tower(int(spawn.id), int(spawn.owner_type), Vector3(point.x, 0.0, point.y), int(spawn.soldiers), tower_capacity)
+		tower.role = int(spawn.get("role")) if spawn.get("role") != null else 0
+		tower.layer_index = int(spawn.get("layer_index")) if spawn.get("layer_index") != null else 0
+		list.append(tower)
 	return list
 
 func _make_tower(id: int, owner_type: int, position: Vector3, soldiers: int, capacity: int):

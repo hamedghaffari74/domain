@@ -40,8 +40,14 @@ var _classic_parts: Array[Node3D] = []
 ## Crown Hunt: floating crown marker above the designated crown tower.
 var _crown_active: bool = false
 var _crown_root: Node3D = null
+var _crown_mat: StandardMaterial3D = null
+var _crown_tint := Color(1.0, 0.78, 0.22)
+## Ironwall Siege: floating bronze shield/emblem above gate keeps.
+var _gate_root: Node3D = null
+var _gate_mat: StandardMaterial3D = null
 var _flash_tween: Tween = null
 const CROWN_BASE_Y := 5.15
+const GATE_MARKER_Y := 5.25
 
 ## Classic-tower trim palette (baked as vertex colors into one shared mesh).
 const TRIM_STONE_LIGHT := Color(0.70, 0.67, 0.61)
@@ -253,6 +259,14 @@ func _make_material(color: Color) -> StandardMaterial3D:
 func setup(data) -> void:
 	tower_id = data.id
 	position = data.world_position
+	var role: int = int(data.role) if data.get("role") != null else 0
+	if role == TowerData.Role.GATE:
+		# Gate keeps are slightly larger and carry a floating bronze emblem so
+		# the wall openings are immediately readable.
+		scale = Vector3(1.14, 1.14, 1.14)
+		_ensure_gate_marker()
+		_update_gate_marker_color(data.owner_type)
+		set_process(true)
 	update_ownership(data.owner_type, false)
 	update_soldier_count(data.soldier_count)
 
@@ -298,6 +312,8 @@ func update_ownership(owner_type: int, animated := true) -> void:
 		_mat_crown.albedo_color = crown_color
 		_mat_flag.albedo_color = flag_color
 	_label.modulate = color.lightened(0.35)
+	if _gate_mat != null:
+		_update_gate_marker_color(owner_type)
 
 func update_soldier_count(count: int) -> void:
 	_label.text = str(count)
@@ -362,14 +378,23 @@ func _color_skin(body_color: Color, accent: Color, texture: Texture2D, animated:
 		main.albedo_color = body_color
 		acc.albedo_color = accent_color
 
-## Marks this tower as the Crown Hunt objective with a floating gold crown.
-func set_crown(on: bool) -> void:
+## Marks this tower as an objective with a floating crown. The tint can be
+## changed per mode (gold for Crown Hunt, gold/blue for Ironwall bases).
+func set_crown(on: bool, tint: Color = Color(1.0, 0.78, 0.22)) -> void:
 	_crown_active = on
+	_crown_tint = tint
 	if on:
 		_ensure_crown_marker()
+		_apply_crown_tint()
 	if _crown_root != null:
 		_crown_root.visible = on
-	set_process(_skin_spin != null or _crown_active)
+	set_process(_skin_spin != null or _crown_active or _gate_root != null)
+
+func _apply_crown_tint() -> void:
+	if _crown_mat == null:
+		return
+	_crown_mat.albedo_color = _crown_tint
+	_crown_mat.emission = _crown_tint.darkened(0.1)
 
 func _ensure_crown_marker() -> void:
 	if _crown_root != null:
@@ -378,13 +403,14 @@ func _ensure_crown_marker() -> void:
 	_crown_root.name = "CrownMarker"
 	_crown_root.position = Vector3(0, CROWN_BASE_Y, 0)
 	add_child(_crown_root)
-	var gold := StandardMaterial3D.new()
-	gold.albedo_color = Color(1.0, 0.78, 0.22)
-	gold.roughness = 0.35
-	gold.metallic = 0.55
-	gold.emission_enabled = true
-	gold.emission = Color(1.0, 0.66, 0.12)
-	gold.emission_energy_multiplier = 0.9
+	_crown_mat = StandardMaterial3D.new()
+	_crown_mat.albedo_color = _crown_tint
+	_crown_mat.roughness = 0.35
+	_crown_mat.metallic = 0.55
+	_crown_mat.emission_enabled = true
+	_crown_mat.emission = _crown_tint.darkened(0.1)
+	_crown_mat.emission_energy_multiplier = 0.9
+	var gold := _crown_mat
 	var band_mesh := CylinderMesh.new()
 	band_mesh.top_radius = 0.5
 	band_mesh.bottom_radius = 0.56
@@ -426,14 +452,65 @@ func _ensure_crown_marker() -> void:
 	_crown_root.add_child(gem)
 	_crown_root.visible = false
 
+## Gate-keep emblem: a floating bronze shield plate that takes the owner's
+## color once captured (neutral = bronze).
+func _ensure_gate_marker() -> void:
+	if _gate_root != null:
+		return
+	_gate_root = Node3D.new()
+	_gate_root.name = "GateMarker"
+	_gate_root.position = Vector3(0, GATE_MARKER_Y, 0)
+	add_child(_gate_root)
+	_gate_mat = StandardMaterial3D.new()
+	_gate_mat.albedo_color = Color(0.92, 0.68, 0.34)
+	_gate_mat.roughness = 0.4
+	_gate_mat.metallic = 0.5
+	_gate_mat.emission_enabled = true
+	_gate_mat.emission = Color(0.7, 0.44, 0.16)
+	_gate_mat.emission_energy_multiplier = 0.55
+	var plate := BoxMesh.new()
+	plate.size = Vector3(0.62, 0.74, 0.14)
+	var plate_node := MeshInstance3D.new()
+	plate_node.name = "GateShield"
+	plate_node.mesh = plate
+	plate_node.material_override = _gate_mat
+	plate_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_gate_root.add_child(plate_node)
+	# Small darker center bar reads as a portcullis/gate slit.
+	var slit_mat := StandardMaterial3D.new()
+	slit_mat.albedo_color = Color(0.2, 0.15, 0.1)
+	slit_mat.roughness = 0.9
+	var slit := BoxMesh.new()
+	slit.size = Vector3(0.18, 0.5, 0.16)
+	var slit_node := MeshInstance3D.new()
+	slit_node.mesh = slit
+	slit_node.material_override = slit_mat
+	slit_node.position = Vector3(0, -0.02, 0.01)
+	slit_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_gate_root.add_child(slit_node)
+
+func _update_gate_marker_color(owner_type: int) -> void:
+	if _gate_mat == null:
+		return
+	if owner_type == TowerData.Owner.NEUTRAL:
+		_gate_mat.albedo_color = Color(0.92, 0.68, 0.34)
+		_gate_mat.emission = Color(0.7, 0.44, 0.16)
+	else:
+		var col := color_for_owner(owner_type).lightened(0.15)
+		_gate_mat.albedo_color = col
+		_gate_mat.emission = col.darkened(0.2)
+
 ## Only runs while a model with a "Spin" node (gems, light beams) is shown
-## or while the floating Crown Hunt crown is active.
+## or while a floating objective marker is active.
 func _process(delta: float) -> void:
 	if _skin_spin != null:
 		_skin_spin.rotate_y(delta * 0.9)
 	if _crown_root != null and _crown_active:
 		_crown_root.rotate_y(delta * 0.7)
 		_crown_root.position.y = CROWN_BASE_Y + sin(Time.get_ticks_msec() * 0.003) * 0.08
+	if _gate_root != null:
+		_gate_root.rotate_y(delta * 0.8)
+		_gate_root.position.y = GATE_MARKER_Y + sin(Time.get_ticks_msec() * 0.0032 + 1.4) * 0.07
 
 func color_for_owner(owner_type: int) -> Color:
 	return TeamColors.for_owner(owner_type)

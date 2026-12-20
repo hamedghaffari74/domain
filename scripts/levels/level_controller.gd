@@ -62,6 +62,19 @@ var _crown_hud_accum := 0.0
 ## Single-player: which owner currently holds the crown (timer resets when it
 ## changes; both the player and the AI can win by filling the timer).
 var _crown_single_holder: int = TowerData.Owner.NEUTRAL
+## Ironwall Siege state (only used by IRONWALL_SIEGE layouts).
+var _ironwall_mode := false
+var _citadel_tower_id := -1
+var _camp_tower_id := -1
+var _citadel_hold_seconds := 9.0
+var _player_hold_time := 0.0
+var _enemy_hold_time := 0.0
+var _ironwall_hud_accum := 0.0
+var _snapshot_accum := 0.0
+var _ironwall_layer_names: Array = []
+var _restoring_snapshot := false
+var _ad_in_progress := false
+const IRONWALL_SNAPSHOT_INTERVAL := 2.5
 ## Rewarded-ad attempt state (local defense-in-depth). Source of truth for
 ## "one reward per attempt" is RewardedAdsManager, but we also guard locally.
 var _ad_attempt_id := ""
@@ -137,11 +150,16 @@ func _ready() -> void:
 
 	_apply_difficulty()
 	_setup_royal_buildings()
+	if _ironwall_mode and not _mp_active:
+		_restore_ironwall_snapshot_if_any()
 	_recalculate_capacities()
 	_update_hud()
 	_setup_crown_hunt()
 	if _crown_mode and not _mp_active:
 		_hud.set_back_label("Crown Hunt")
+	if _ironwall_mode and not _mp_active:
+		_setup_ironwall_siege()
+		_hud.set_back_label("Ironwall Siege")
 	if _layout.show_tutorial:
 		_tutorial.begin(CampaignManager.get_tutorial_step(), CampaignManager.is_tutorial_skipped())
 
@@ -201,6 +219,7 @@ func _local_owner_type() -> int:
 
 func _load_layout() -> Resource:
 	_crown_mode = false
+	_ironwall_mode = false
 	if _mp_active:
 		_level_id = _mp_map_id
 		var mp_path: String = MultiplayerManager.get_map_layout_path()
@@ -210,6 +229,19 @@ func _load_layout() -> Resource:
 			mp_layout = load(FALLBACK_LAYOUT_PATH)
 		_crown_mode = _mp_mode == "crown" and _is_crown_layout(mp_layout)
 		return mp_layout
+	if CampaignManager.is_ironwall_mode():
+		_level_id = CampaignManager.get_current_ironwall_id()
+		var path: String = FALLBACK_LAYOUT_PATH
+		var ironwall_level = CampaignManager.get_ironwall_level(_level_id)
+		if ironwall_level != null and not ironwall_level.layout_path.is_empty():
+			path = ironwall_level.layout_path
+		var ironwall_layout: Resource = load(path)
+		if ironwall_layout == null:
+			push_error("Level: could not load Ironwall Siege layout %s, falling back to Level 1" % path)
+			_level_id = 1
+			ironwall_layout = load(FALLBACK_LAYOUT_PATH)
+		_ironwall_mode = _is_ironwall_layout(ironwall_layout)
+		return ironwall_layout
 	if CampaignManager.is_crown_mode():
 		_level_id = CampaignManager.get_current_crown_id()
 		var path: String = FALLBACK_LAYOUT_PATH
@@ -236,6 +268,7 @@ func _load_layout() -> Resource:
 		_level_id = 1
 		layout = load(FALLBACK_LAYOUT_PATH)
 	_crown_mode = _is_crown_layout(layout)
+	_ironwall_mode = _is_ironwall_layout(layout)
 	return layout
 
 func _is_crown_layout(layout: Resource) -> bool:
@@ -243,12 +276,25 @@ func _is_crown_layout(layout: Resource) -> bool:
 		return false
 	return bool(layout.call("is_crown_hunt"))
 
+func _is_ironwall_layout(layout: Resource) -> bool:
+	if layout == null or not layout.has_method("is_ironwall_siege"):
+		return false
+	return bool(layout.call("is_ironwall_siege"))
+
 ## Pushes the layout into every system that depends on the map: board,
 ## camera framing, territory bounds, scenery, and the tower list.
 func _apply_layout() -> void:
 	var map_size: Vector2 = _layout.map_size
-	_board.build(map_size)
-	_camera.configure(map_size + Vector2.ONE)
+	_board.build(map_size, _ironwall_mode)
+	# Ironwall Siege maps are taller; give the top HUD layer tracker its own
+	# water margin so the enemy Citadel and rear gate keep stay visible.
+	var camera_size: Vector2 = map_size + Vector2.ONE
+	var camera_center := Vector2.ZERO
+	if _ironwall_mode:
+		var top_margin: float = 5.5 + maxf(0.0, map_size.y - 32.0) * 0.27
+		camera_size.y += top_margin
+		camera_center = Vector2(0.0, -top_margin * 0.5)
+	_camera.configure(camera_size, camera_center)
 	_territory.map_half_width = map_size.x * 0.5
 	_territory.map_half_depth = map_size.y * 0.5
 	_scenery.configure(map_size * 0.5 - Vector2(0.5, 0.5), int(_layout.scenery_seed), int(_layout.scenery_count))
@@ -322,6 +368,8 @@ func _end_drag(screen_position: Vector2) -> void:
 		return
 	if _tower_manager.is_route_blocked(source.world_position, target.world_position):
 		AudioManager.play_ui(&"error")
+		if _ironwall_mode:
+			_hud.show_ad_notice("A wall blocks the route. Capture a gate tower first!", true)
 		return
 	if _mp_active:
 		if _game_over:
@@ -413,10 +461,18 @@ func _on_tower_captured(tower_id: int, new_owner: int) -> void:
 		else:
 			_crown_single_holder = new_owner
 		_update_crown_hud()
+	if _ironwall_mode:
+		if tower_id == _citadel_tower_id and new_owner != TowerData.Owner.PLAYER:
+			_player_hold_time = 0.0
+		if tower_id == _camp_tower_id and not ENEMY_OWNERS.has(new_owner):
+			_enemy_hold_time = 0.0
+		_update_ironwall_hud()
 	_check_game_over()
 	_update_hud()
 
 func _on_territory_updated() -> void:
+	if _restoring_snapshot:
+		return
 	_recalculate_capacities()
 	var towers: Array = _tower_manager.get_towers()
 	_city.build(_territory, towers, _royal_city_types())
@@ -532,7 +588,7 @@ func _setup_royal_buildings() -> void:
 func _on_royal_strike() -> void:
 	if _game_over or _mp_active or _royal_strike_level <= 0:
 		return
-	var result: Dictionary = _tower_manager.strike_enemy_soldiers(TowerData.Owner.PLAYER, _royal_strike_level)
+	var result: Dictionary = _tower_manager.strike_enemy_soldiers(TowerData.Owner.PLAYER, _royal_strike_level, _ironwall_mode)
 	var killed: int = int(result.get("killed", 0))
 	if killed <= 0:
 		return
@@ -769,6 +825,11 @@ func _process(delta: float) -> void:
 			return
 		_mp_host_process(delta)
 		return
+	if _ironwall_mode:
+		if _game_over or get_tree().paused:
+			return
+		_process_ironwall(delta)
+		return
 	if not _crown_mode or _game_over:
 		return
 	var crown = _tower_manager.get_tower(_crown_tower_id)
@@ -796,6 +857,242 @@ func _process(delta: float) -> void:
 			_show_result(true)
 		else:
 			_show_result(false, "The enemy held the Crown Tower for %d seconds. The crown is lost." % int(round(_crown_hold_seconds)))
+
+# --- Ironwall Siege ------------------------------------------------------
+
+func _setup_ironwall_siege() -> void:
+	if not _ironwall_mode:
+		return
+	_citadel_tower_id = int(_layout.get("citadel_tower_id"))
+	_camp_tower_id = int(_layout.get("camp_tower_id"))
+	_citadel_hold_seconds = maxf(1.0, float(_layout.get("citadel_hold_seconds")))
+	var citadel = _tower_manager.get_tower(_citadel_tower_id)
+	var camp = _tower_manager.get_tower(_camp_tower_id)
+	if citadel == null or camp == null:
+		push_error("Level: Ironwall Siege layout has no valid Citadel/Camp towers")
+		_ironwall_mode = false
+		set_process(_mp_active and _mp_host)
+		return
+	# Wall layer names + count for the HUD tracker and AI planner.
+	var layer_count := 0
+	for wall in _tower_manager.get_walls():
+		if wall != null:
+			layer_count = maxi(layer_count, int(wall.get("layer_index")))
+	for tower in _tower_manager.get_towers():
+		if int(tower.role) == TowerData.Role.GATE:
+			layer_count = maxi(layer_count, int(tower.layer_index))
+	layer_count = maxi(layer_count, 1)
+	_ironwall_layer_names = []
+	var names_value: Variant = _layout.get("siege_layer_names")
+	for i in range(1, layer_count + 1):
+		var layer_name := _default_ironwall_layer_name(i, layer_count)
+		if typeof(names_value) == TYPE_PACKED_STRING_ARRAY:
+			var names: PackedStringArray = names_value
+			if names.size() >= i and not names[i - 1].is_empty():
+				layer_name = names[i - 1]
+		elif typeof(names_value) == TYPE_ARRAY:
+			var names_arr: Array = names_value
+			if names_arr.size() >= i and str(names_arr[i - 1]) != "":
+				layer_name = str(names_arr[i - 1])
+		_ironwall_layer_names.append(layer_name)
+	# HUD objective card + markers.
+	_hud.show_ironwall_siege(_ironwall_layer_names, _citadel_hold_seconds)
+	for tower_id in _tower_views:
+		var view = _tower_views[tower_id]
+		if view == null or not view.has_method("set_crown"):
+			continue
+		if int(tower_id) == _citadel_tower_id:
+			view.set_crown(true, Color(1.0, 0.76, 0.3))
+		elif int(tower_id) == _camp_tower_id:
+			view.set_crown(true, Color(0.55, 0.78, 1.0))
+	# Give every AI the same home layer as its base so the breach planner
+	# walks walls from its side toward the enemy Camp.
+	var max_layer := 0
+	for tower in _tower_manager.get_towers():
+		max_layer = maxi(max_layer, int(tower.layer_index))
+	for ai in _ais:
+		if ai.has_method("setup_siege"):
+			ai.setup_siege(max_layer)
+	_update_ironwall_hud()
+	set_process(true)
+
+static func _default_ironwall_layer_name(index: int, count: int) -> String:
+	if index == 1:
+		return "Outer Wall"
+	if index == count:
+		return "Inner Wall"
+	if count == 3:
+		return "Middle Wall"
+	return "Wall %d" % index
+
+func _process_ironwall(delta: float) -> void:
+	var citadel = _tower_manager.get_tower(_citadel_tower_id)
+	var camp = _tower_manager.get_tower(_camp_tower_id)
+	if citadel == null or camp == null:
+		return
+	if citadel.owner_type == TowerData.Owner.PLAYER:
+		_player_hold_time = minf(_player_hold_time + delta, _citadel_hold_seconds)
+	else:
+		_player_hold_time = 0.0
+	if ENEMY_OWNERS.has(camp.owner_type):
+		_enemy_hold_time = minf(_enemy_hold_time + delta, _citadel_hold_seconds)
+	else:
+		_enemy_hold_time = 0.0
+	_ironwall_hud_accum += delta
+	if _ironwall_hud_accum >= 0.1 or _player_hold_time >= _citadel_hold_seconds or _enemy_hold_time >= _citadel_hold_seconds:
+		_ironwall_hud_accum = 0.0
+		_update_ironwall_hud()
+	if _enemy_hold_time >= _citadel_hold_seconds:
+		_show_result(false, "The enemy captured your Camp Keep and held it for %d seconds." % int(round(_citadel_hold_seconds)))
+		return
+	if _player_hold_time >= _citadel_hold_seconds:
+		_show_result(true)
+		return
+	_snapshot_accum += delta
+	if _snapshot_accum >= IRONWALL_SNAPSHOT_INTERVAL:
+		_snapshot_accum = 0.0
+		_save_ironwall_snapshot()
+
+func _update_ironwall_hud() -> void:
+	if not _ironwall_mode:
+		return
+	var citadel = _tower_manager.get_tower(_citadel_tower_id)
+	var camp = _tower_manager.get_tower(_camp_tower_id)
+	var states: Array = []
+	for layer in range(1, _ironwall_layer_names.size() + 1):
+		var player_breached := false
+		var enemy_breached := false
+		for tower in _tower_manager.get_towers():
+			if int(tower.role) != TowerData.Role.GATE or int(tower.layer_index) != layer:
+				continue
+			if tower.owner_type == TowerData.Owner.PLAYER:
+				player_breached = true
+			elif ENEMY_OWNERS.has(tower.owner_type):
+				enemy_breached = true
+		if player_breached and enemy_breached:
+			states.append(3)
+		elif player_breached:
+			states.append(1)
+		elif enemy_breached:
+			states.append(2)
+		else:
+			states.append(0)
+	var status := "Capture a gate keep"
+	var color := Color(1.0, 0.9, 0.65)
+	var held := 0.0
+	if _enemy_hold_time > 0.0 and camp != null and ENEMY_OWNERS.has(camp.owner_type):
+		status = "Camp Keep falling!"
+		color = Color(1.0, 0.5, 0.42)
+		held = _enemy_hold_time
+	elif _player_hold_time > 0.0 and citadel != null and citadel.owner_type == TowerData.Owner.PLAYER:
+		status = "Holding the Citadel!"
+		color = Color(1.0, 0.84, 0.36)
+		held = _player_hold_time
+	elif citadel != null and citadel.owner_type == TowerData.Owner.PLAYER:
+		status = "Hold the Citadel!"
+		color = Color(1.0, 0.84, 0.36)
+	elif citadel != null and ENEMY_OWNERS.has(citadel.owner_type):
+		status = "Take the Citadel"
+	elif citadel != null:
+		status = "Capture the Citadel"
+	_hud.set_ironwall_state(status, held, _citadel_hold_seconds, color, states)
+
+func _build_ironwall_snapshot() -> Dictionary:
+	var tower_states: Array = []
+	for tower in _tower_manager.get_towers():
+		tower_states.append({
+			"id": int(tower.id),
+			"owner": int(tower.owner_type),
+			"soldiers": int(tower.soldier_count),
+			"accum": float(tower.production_accum),
+		})
+	return {
+		"version": 1,
+		"level_id": _level_id,
+		"difficulty": _difficulty,
+		"towers": tower_states,
+		"armies": _army_manager.get_snapshot(),
+		"player_hold": _player_hold_time,
+		"enemy_hold": _enemy_hold_time,
+		"ad_reward_applied": _ad_reward_applied,
+	}
+
+func _save_ironwall_snapshot() -> void:
+	if not _ironwall_mode or _mp_active or _game_over or _restoring_snapshot:
+		return
+	if _tower_manager == null or _tower_manager.get_tower_count() <= 0:
+		return
+	CampaignManager.set_ironwall_in_progress(_level_id, _difficulty, _build_ironwall_snapshot())
+
+func _clear_ironwall_snapshot() -> void:
+	if not _ironwall_mode or _mp_active:
+		return
+	CampaignManager.clear_ironwall_in_progress(_level_id, _difficulty)
+
+func _restore_ironwall_snapshot_if_any() -> void:
+	var snapshot: Dictionary = CampaignManager.get_ironwall_in_progress(_level_id, _difficulty)
+	if snapshot.is_empty():
+		return
+	var towers_value: Variant = snapshot.get("towers", [])
+	if typeof(towers_value) != TYPE_ARRAY or (towers_value as Array).is_empty():
+		return
+	_restoring_snapshot = true
+	_citadel_hold_seconds = maxf(1.0, float(_layout.get("citadel_hold_seconds")))
+	for item in (towers_value as Array):
+		if typeof(item) != TYPE_DICTIONARY:
+			continue
+		var entry: Dictionary = item
+		var tower = _tower_manager.get_tower(int(entry.get("id", -1)))
+		if tower == null:
+			continue
+		var new_owner: int = int(entry.get("owner", tower.owner_type))
+		tower.owner_type = new_owner
+		tower.soldier_count = maxi(0, int(entry.get("soldiers", tower.soldier_count)))
+		tower.production_accum = float(entry.get("accum", 0.0))
+		var view = _tower_views.get(tower.id, null)
+		if view != null:
+			view.update_ownership(new_owner, false)
+			view.update_soldier_count(tower.soldier_count)
+		_known_owners[tower.id] = new_owner
+	_territory.build(_tower_manager.get_towers())
+	_player_hold_time = clampf(float(snapshot.get("player_hold", 0.0)), 0.0, _citadel_hold_seconds)
+	_enemy_hold_time = clampf(float(snapshot.get("enemy_hold", 0.0)), 0.0, _citadel_hold_seconds)
+	var ad_value: Variant = snapshot.get("ad_reward_applied", false)
+	_ad_reward_applied = _as_bool_value(ad_value)
+	var armies_value: Variant = snapshot.get("armies", {})
+	if typeof(armies_value) == TYPE_DICTIONARY:
+		_army_manager.restore_snapshot(armies_value)
+	_city.build(_territory, _tower_manager.get_towers(), _royal_city_types())
+	_scenery.build(_territory, _tower_manager.get_towers())
+	_player_city_count = int(_territory.get_owner_city_count(_local_owner_type()))
+	_snapshot_accum = 0.0
+	_restoring_snapshot = false
+	if _ad_reward_applied:
+		_refresh_ad_button()
+
+static func _as_bool_value(value: Variant) -> bool:
+	match typeof(value):
+		TYPE_BOOL:
+			return value
+		TYPE_INT, TYPE_FLOAT:
+			return int(value) != 0
+	return false
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_PAUSED:
+		if _ironwall_mode and not _mp_active and not _game_over and not _ad_in_progress:
+			_save_ironwall_snapshot()
+			get_tree().paused = true
+	elif what == NOTIFICATION_APPLICATION_RESUMED:
+		if _ironwall_mode and not _mp_active:
+			if get_tree().paused:
+				get_tree().paused = false
+	elif what == NOTIFICATION_WM_CLOSE_REQUEST:
+		if _ironwall_mode and not _mp_active and not _game_over:
+			_save_ironwall_snapshot()
+	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		if _ironwall_mode and not _mp_active and not _game_over:
+			_on_back_pressed()
 
 func _mp_host_process(delta: float) -> void:
 	if _crown_mode:
@@ -877,6 +1174,10 @@ func _check_game_over() -> void:
 		if _tower_manager.get_owned_tower_count(TowerData.Owner.PLAYER) == 0:
 			_show_result(false)
 		return
+	if _ironwall_mode:
+		if _tower_manager.get_owned_tower_count(TowerData.Owner.PLAYER) == 0:
+			_show_result(false, "Your army was wiped out and your Camp Keep fell.")
+		return
 	var total: int = _tower_manager.get_tower_count()
 	if _tower_manager.get_owned_tower_count(TowerData.Owner.PLAYER) == total:
 		_show_result(true)
@@ -903,6 +1204,24 @@ func _show_result(victory: bool, crown_defeat_reason: String = "") -> void:
 	AudioManager.play_sfx(&"victory" if victory else &"defeat")
 	_drag_source = -1
 	_drag_target = -1
+	if _ironwall_mode and not _mp_active:
+		_clear_ironwall_snapshot()
+		if victory:
+			var ironwall_result: Dictionary = CampaignManager.record_ironwall_victory(_level_id, _difficulty)
+			var ironwall_title := "Ironwall %d" % _level_id
+			var ironwall_level = CampaignManager.get_ironwall_level(_level_id)
+			if ironwall_level != null:
+				ironwall_title = ironwall_level.get_title()
+			var ironwall_message := "You captured the Citadel and held it for %d seconds." % int(round(_citadel_hold_seconds))
+			if not bool(ironwall_result.get("first_clear", true)):
+				ironwall_message += "\nStage cleared again."
+			_result_screen.show_ironwall_victory(ironwall_title, ironwall_result, ironwall_message)
+		else:
+			var ironwall_defeat := crown_defeat_reason
+			if ironwall_defeat.is_empty():
+				ironwall_defeat = "Your Camp Keep fell and the enemy held the Citadel."
+			_result_screen.show_ironwall_defeat(ironwall_defeat)
+		return
 	if _crown_mode:
 		if victory:
 			var crown_result: Dictionary = CampaignManager.record_crown_victory(_level_id, _difficulty)
@@ -1025,11 +1344,13 @@ func _on_ad_reward_pressed() -> void:
 		RewardedAdsManager.load_rewarded_ad("level_bonus")
 		return
 	_hud.set_ad_button_state("Loading ad...", true, true)
+	_ad_in_progress = true
 	RewardedAdsManager.show_rewarded_ad("level_bonus")
 
 func _on_ads_initialization_completed(success: bool, message: String) -> void:
 	if success:
 		return
+	_ad_in_progress = false
 	if _ad_reward_applied or _game_over:
 		return
 	var text := "Ad unavailable. Please try again later."
@@ -1052,6 +1373,7 @@ func _on_ad_opened(_placement: String) -> void:
 	_hud.set_ad_button_state("Ad playing...", true, true)
 
 func _on_ad_closed(_placement: String) -> void:
+	_ad_in_progress = false
 	if _ad_reward_applied or RewardedAdsManager.has_claimed_reward_this_attempt():
 		_hud.set_ad_button_state("Reward claimed", true, false)
 		return
@@ -1059,6 +1381,7 @@ func _on_ad_closed(_placement: String) -> void:
 	# No reward on close-only. Preload for no-op is pointless because one-per-attempt.
 
 func _on_ad_show_failed(_placement: String, message: String) -> void:
+	_ad_in_progress = false
 	if _ad_reward_applied or RewardedAdsManager.has_claimed_reward_this_attempt():
 		_refresh_ad_button()
 		return
@@ -1072,6 +1395,7 @@ func _on_ad_show_failed(_placement: String, message: String) -> void:
 func _on_reward_earned(_placement: String) -> void:
 	# Grant ONLY on verified rewarded callback (RewardedAdsManager emits this
 	# only after provider reward). Local guard prevents duplicate application.
+	_ad_in_progress = false
 	if _mp_active or _ad_reward_applied:
 		return
 	if _game_over:
@@ -1084,6 +1408,8 @@ func _on_reward_earned(_placement: String) -> void:
 	# One successful ad per attempt: do not load/show again.
 
 func _exit_tree() -> void:
+	if _ironwall_mode and not _mp_active and not _game_over and not _restoring_snapshot:
+		_save_ironwall_snapshot()
 	if _mp_active:
 		_mp_disconnect_hooks()
 	_disconnect_rewarded_ads_signals()
@@ -1096,6 +1422,11 @@ func _on_back_pressed() -> void:
 		MultiplayerManager.leave_match()
 		get_tree().change_scene_to_file("res://scenes/menus/main_menu.tscn")
 		return
+	if _ironwall_mode:
+		_save_ironwall_snapshot()
+		CampaignManager.request_open_ironwall_panel()
+		get_tree().change_scene_to_file("res://scenes/menus/campaign_select.tscn")
+		return
 	if _crown_mode:
 		CampaignManager.request_open_crown_panel()
 	get_tree().change_scene_to_file("res://scenes/menus/campaign_select.tscn")
@@ -1106,4 +1437,6 @@ func _on_retry_pressed() -> void:
 			MultiplayerManager.send_relay({"type": "rematch_start"})
 			get_tree().reload_current_scene()
 		return
+	if _ironwall_mode:
+		_clear_ironwall_snapshot()
 	get_tree().reload_current_scene()

@@ -130,6 +130,57 @@ func show_victory(level_title: String, result: Dictionary, message: String) -> v
 	_campaign_button.text = "Continue"
 	_open(true)
 
+## Ironwall Siege victory: bronze shield instead of a medal, plus the
+## first-clear coins/gems granted by CampaignManager.record_ironwall_victory().
+func show_ironwall_victory(level_title: String, result: Dictionary, message: String) -> void:
+	var d: int = DifficultyPresets.clamp_level(int(result.get("difficulty", 1)))
+	_card.add_theme_stylebox_override("panel", UiArt.panel_style(Color(0.15, 0.14, 0.12, 0.97), Color(0.86, 0.66, 0.34)))
+	_title.text = "VICTORY"
+	_title.add_theme_color_override("font_color", Color(1.0, 0.84, 0.45))
+	_subtitle.text = level_title
+	_subtitle.show()
+	_difficulty_label.text = "%s difficulty" % DifficultyPresets.label_for(d)
+	_difficulty_label.add_theme_color_override("font_color", UiArt.difficulty_color(d).lightened(0.3))
+	_difficulty_label.show()
+	_medal_holder.show()
+	_medal.setup(GameIcon.Kind.IRONWALL, d, true, true)
+	_medal_label.show()
+	if bool(result.get("first_clear", false)):
+		_medal_label.text = "Ironwall Citadel secured!"
+	else:
+		_medal_label.text = "Ironwall stage cleared again"
+	_coins = int(result.get("coins", 0))
+	_gems = int(result.get("gems", 0))
+	_reward_row.visible = _coins > 0 or _gems > 0
+	_coin_label.get_parent().visible = _coins > 0
+	_gem_label.get_parent().visible = _gems > 0
+	_coin_label.text = "+0"
+	_gem_label.text = "+0"
+	if bool(result.get("reward_already_claimed", false)):
+		_medal_label.text += "\nReward for this difficulty was already claimed."
+	_message.text = message
+	_retry_button.text = "Replay"
+	_campaign_button.text = "Ironwall Siege"
+	_open(true)
+
+## Ironwall Siege defeat: no rewards are paid, but the run is over.
+func show_ironwall_defeat(message: String) -> void:
+	_coins = 0
+	_gems = 0
+	_title.text = "DEFEAT"
+	_title.add_theme_color_override("font_color", Color(0.95, 0.48, 0.4))
+	_card.add_theme_stylebox_override("panel", UiArt.panel_style(Color(0.1, 0.1, 0.13, 0.97), Color(0.46, 0.48, 0.54)))
+	_subtitle.hide()
+	_difficulty_label.hide()
+	_medal_holder.hide()
+	_medal_label.hide()
+	_reward_row.hide()
+	_message.text = message + "\nNo reward this time. Rebuild and try again!"
+	_retry_button.text = "Retry"
+	_retry_button.visible = true
+	_campaign_button.text = "Ironwall Siege"
+	_open(false)
+
 ## Crown Hunt result: no medals or coin/gem rewards, just the objective outcome.
 func show_crown_result(victory: bool, title: String, message: String) -> void:
 	_coins = 0
@@ -182,6 +233,7 @@ func show_online_result(title_text: String, subtitle_text: String, message: Stri
 
 ## Defeat (and the plain legacy result without medal details).
 func show_result(victory: bool, message: String) -> void:
+	_retry_button.visible = true
 	_coins = 0
 	_gems = 0
 	if victory:

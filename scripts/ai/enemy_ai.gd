@@ -23,6 +23,9 @@ const DifficultyPresets := preload("res://scripts/core/difficulty.gd")
 @export var full_wait_seconds := 3.0
 ## Optional Crown Hunt objective: this tower is targeted first when feasible.
 var priority_tower_id := -1
+## Ironwall Siege planner state. Enabled by setup_siege() only in that mode.
+var _siege_mode := false
+var _siege_home_layer := 0
 ## Which faction this controller plays (ENEMY or ENEMY2). Every tower not
 ## owned by this faction is a valid target, so two AIs on the same map also
 ## fight each other (free-for-all).
@@ -46,6 +49,14 @@ func setup(tower_manager: Node) -> void:
 	_timer.autostart = true
 	add_child(_timer)
 	_timer.timeout.connect(_on_decision)
+
+## Enables the Ironwall Siege breach planner. `home_layer` is the AI base's
+## layer index (the Citadel sits behind the highest wall layer, so the AI
+## breaches layers from high to low).
+func setup_siege(home_layer: int) -> void:
+	_siege_mode = true
+	_siege_home_layer = home_layer
+	_target_id = -1
 
 ## Applies one of the three difficulty presets (Easy/Normal/Hard) to the
 ## enemy AI. The player's dispatch rules are unaffected.
@@ -178,8 +189,73 @@ func _can_attack(tower, target) -> bool:
 	if available < required_force:
 		return false
 	if available <= target.soldier_count * force_ratio:
-		return false
+		# Ironwall Siege: neutral gates and wall towers are fortifications, not
+		# producing players. Trading soldiers 1:1 in attrition waves is how a
+		# siege works, so those targets ignore the usual ratio check.
+		if not _is_siege_attrition_target(target):
+			return false
 	return true
+
+func _is_siege_attrition_target(target) -> bool:
+	if not _siege_mode or target == null:
+		return false
+	if int(target.owner_type) != TowerData.Owner.NEUTRAL:
+		return false
+	var role: int = int(target.role)
+	return role == TowerData.Role.GATE or role == TowerData.Role.WALL_TOWER
+
+## Highest wall layer that still has no gate owned by this AI. The enemy base
+## is at the top, so it must breach layers from high to low.
+func _siege_front_layer() -> int:
+	if not _siege_mode or _tower_manager == null:
+		return 0
+	var max_layer := 0
+	for tower in _tower_manager.get_towers():
+		if int(tower.role) == TowerData.Role.GATE:
+			max_layer = maxi(max_layer, int(tower.layer_index))
+	for layer in range(max_layer, 0, -1):
+		var breached := false
+		for tower in _tower_manager.get_towers():
+			if int(tower.role) == TowerData.Role.GATE and int(tower.layer_index) == layer and int(tower.owner_type) == owner_id:
+				breached = true
+				break
+		if not breached:
+			return layer
+	return 0
+
+## Priority offset used by the siege target scoring: gates of the current
+## breach layer come first, then the enemy Camp Keep, while a captured own
+## Citadel is always retaken with top urgency. Side wall towers are still a
+## little more attractive than open-field targets.
+func _siege_score_bonus(candidate) -> float:
+	if not _siege_mode or candidate == null:
+		return 0.0
+	var bonus := 0.0
+	var role: int = int(candidate.role)
+	if role == TowerData.Role.CITADEL:
+		if int(candidate.owner_type) != owner_id:
+			bonus -= 20000.0
+	elif role == TowerData.Role.CAMP:
+		if int(candidate.owner_type) != owner_id:
+			bonus -= 3500.0
+	if role == TowerData.Role.GATE:
+		var layer: int = int(candidate.layer_index)
+		var front: int = _siege_front_layer()
+		if layer == front and front > 0:
+			bonus -= 600.0
+		elif layer == front - 1 or layer == front + 1:
+			bonus -= 150.0
+		else:
+			bonus -= 50.0
+		if int(candidate.owner_type) == TowerData.Owner.PLAYER:
+			# A player-held gate is a bridgehead that must be taken back.
+			bonus -= 900.0
+	elif role == TowerData.Role.WALL_TOWER:
+		# Flank/courtyard towers are softer, boost production and grow the AI's
+		# territory, so the siege planner clears reachable ones before a heavy
+		# gate keep. Once none are reachable the front gate comes next.
+		bonus -= 700.0
+	return bonus
 
 func _target_feasible_for_any(target, mine: Array) -> bool:
 	if target == null:
@@ -211,7 +287,7 @@ func _choose_feasible_target(mine: Array, candidates: Array):
 		if not feasible:
 			continue
 		# Prefer weak defenders and short travel distances.
-		var score: float = float(candidate.soldier_count) + nearest * 0.08
+		var score: float = float(candidate.soldier_count) + nearest * 0.08 + _siege_score_bonus(candidate)
 		if priority_tower_id != -1 and candidate.id == priority_tower_id:
 			score -= 1000.0
 		if score < best_score:
@@ -225,7 +301,7 @@ func _choose_target_for_tower(tower, candidates: Array):
 	for candidate in candidates:
 		if not _can_attack(tower, candidate):
 			continue
-		var score: float = float(candidate.soldier_count) + float(tower.world_position.distance_to(candidate.world_position)) * 0.08
+		var score: float = float(candidate.soldier_count) + float(tower.world_position.distance_to(candidate.world_position)) * 0.08 + _siege_score_bonus(candidate)
 		if priority_tower_id != -1 and candidate.id == priority_tower_id:
 			score -= 1000.0
 		if score < best_score:
@@ -264,7 +340,7 @@ func _choose_pressure_target(source, candidates: Array):
 			continue
 		if _tower_manager.is_route_blocked(source.world_position, candidate.world_position):
 			continue
-		var score: float = float(candidate.soldier_count) + float(source.world_position.distance_to(candidate.world_position)) * 0.08
+		var score: float = float(candidate.soldier_count) + float(source.world_position.distance_to(candidate.world_position)) * 0.08 + _siege_score_bonus(candidate)
 		if priority_tower_id != -1 and candidate.id == priority_tower_id:
 			score -= 1000.0
 		if score < best_score:

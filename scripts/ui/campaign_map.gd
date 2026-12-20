@@ -39,6 +39,10 @@ const THEMES := [Color(0.5, 0.78, 0.34), Color(0.88, 0.78, 0.44), Color(0.36, 0.
 const CROWN_THEMES := [Color(0.88, 0.7, 0.32), Color(0.68, 0.54, 0.84), Color(0.86, 0.52, 0.44), Color(0.46, 0.72, 0.78), Color(0.92, 0.76, 0.48), Color(0.58, 0.52, 0.84)]
 const CROWN_GROUND_A := Color(0.56, 0.46, 0.24)
 const CROWN_GROUND_B := Color(0.68, 0.57, 0.31)
+## Ironwall Siege palette: steel, bronze and warm sandstone.
+const IRONWALL_THEMES := [Color(0.6, 0.55, 0.47), Color(0.75, 0.6, 0.36), Color(0.5, 0.52, 0.57), Color(0.67, 0.49, 0.31), Color(0.56, 0.58, 0.62), Color(0.78, 0.66, 0.42)]
+const IRONWALL_GROUND_A := Color(0.33, 0.31, 0.28)
+const IRONWALL_GROUND_B := Color(0.41, 0.37, 0.31)
 ## Celebration timeline (seconds): medal pop, road fill, unlock burst.
 const CEL_MEDAL_AT := 0.15
 const CEL_MEDAL_POP := 0.45
@@ -75,6 +79,7 @@ var _cel: Dictionary = {}
 var _cel_t := -1.0
 var _current := 1
 var _crown_mode := false
+var _ironwall_mode := false
 var _paused := false
 
 var _cache_root: Node = null
@@ -103,15 +108,16 @@ func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_font = ThemeDB.fallback_font
 
-## Builds one island per level (LevelData list in campaign order, or Crown
-## Hunt challenge order when crown_mode is true).
-func setup(levels: Array, crown_mode: bool = false) -> void:
-	_crown_mode = crown_mode
+## Builds one island per level: mode 0 = campaign, 1 = Crown Hunt,
+## 2 = Ironwall Siege. The level list is read from CampaignManager.
+func setup(levels: Array, mode: int = 0) -> void:
+	_crown_mode = mode == 1
+	_ironwall_mode = mode == 2
 	_nodes.clear()
 	_shakes.clear()
 	_cel = {}
 	_cel_t = -1.0
-	var themes: Array = CROWN_THEMES if _crown_mode else THEMES
+	var themes: Array = CROWN_THEMES if _crown_mode else (IRONWALL_THEMES if _ironwall_mode else THEMES)
 	for i in levels.size():
 		var level: LevelData = levels[i]
 		var info: Dictionary = {}
@@ -142,20 +148,33 @@ func set_paused(value: bool) -> void:
 func is_crown_map() -> bool:
 	return _crown_mode
 
+func is_ironwall_map() -> bool:
+	return _ironwall_mode
+
+func _is_campaign_map() -> bool:
+	return not _crown_mode and not _ironwall_mode
+
 func _is_unlocked_for_map(id: int) -> bool:
 	if _crown_mode:
 		return CampaignManager.get_crown_level(id) != null
+	if _ironwall_mode:
+		return CampaignManager.get_ironwall_level(id) != null
 	return CampaignManager.is_level_unlocked(id)
 
 func _is_completed_for_map(id: int) -> bool:
 	if _crown_mode:
 		return CampaignManager.is_crown_level_cleared_any(id)
+	if _ironwall_mode:
+		return CampaignManager.is_ironwall_level_cleared_any(id)
 	return CampaignManager.is_level_completed(id)
 
 func _current_map_focus_id() -> int:
 	if _crown_mode:
 		var crown_id: int = CampaignManager.get_current_crown_id()
 		return crown_id if crown_id >= 1 else 1
+	if _ironwall_mode:
+		var ironwall_id: int = CampaignManager.get_current_ironwall_id()
+		return ironwall_id if ironwall_id >= 1 else 1
 	return CampaignManager.get_current_campaign_level_id()
 
 func content_height() -> float:
@@ -179,7 +198,7 @@ func node_y(id: int) -> float:
 
 ## True when a point in map coordinates hits the Riverbend village marker.
 func settlement_at(p: Vector2) -> bool:
-	if _crown_mode:
+	if not _is_campaign_map():
 		return false
 	return _village_rect.has_point(p)
 
@@ -488,7 +507,7 @@ func _paint_static(ci: CanvasItem, top: float, bottom: float) -> void:
 		var sp: Vector2 = _points[0]
 		if sp.y > top - 60.0 and sp.y < bottom + 60.0:
 			_paint_pill(ci, sp + Vector2(0, 4), "START", 16, Color(0.95, 0.85, 0.55), Color(0.45, 0.3, 0.16), Color(0.35, 0.22, 0.12))
-	if not _crown_mode and _village_rect.size.x > 0.0 and _village_pos.y > top - 110.0 and _village_pos.y < bottom + 110.0:
+	if _is_campaign_map() and _village_rect.size.x > 0.0 and _village_pos.y > top - 110.0 and _village_pos.y < bottom + 110.0:
 		_paint_village_static(ci)
 	var focus_id: int = _current_map_focus_id()
 	for n in _nodes:
@@ -500,8 +519,8 @@ func _paint_ground(ci: CanvasItem, top: float, bottom: float) -> void:
 	var h := content_height()
 	var bottom_clamped: float = minf(bottom + 60.0, h)
 	var y: float = floorf(maxf(top - 60.0, 0.0) / 40.0) * 40.0
-	var ground_a: Color = CROWN_GROUND_A if _crown_mode else Color(0.44, 0.7, 0.3)
-	var ground_b: Color = CROWN_GROUND_B if _crown_mode else Color(0.53, 0.77, 0.35)
+	var ground_a: Color = CROWN_GROUND_A if _crown_mode else (IRONWALL_GROUND_A if _ironwall_mode else Color(0.44, 0.7, 0.3))
+	var ground_b: Color = CROWN_GROUND_B if _crown_mode else (IRONWALL_GROUND_B if _ironwall_mode else Color(0.53, 0.77, 0.35))
 	var w: float = maxf(size.x, 1.0) + 2.0
 	while y < bottom_clamped:
 		var t: float = y / maxf(h, 1.0)
@@ -529,6 +548,9 @@ func _road_strip(ci: CanvasItem, pts: PackedVector2Array, dirt: bool, shadow: bo
 	if _crown_mode:
 		edge = Color(0.52, 0.33, 0.16) if dirt else Color(0.45, 0.4, 0.5)
 		fill = Color(0.86, 0.66, 0.32) if dirt else Color(0.7, 0.64, 0.74)
+	elif _ironwall_mode:
+		edge = Color(0.34, 0.28, 0.22) if dirt else Color(0.32, 0.33, 0.35)
+		fill = Color(0.74, 0.6, 0.36) if dirt else Color(0.55, 0.56, 0.58)
 	else:
 		edge = Color(0.62, 0.44, 0.26) if dirt else Color(0.55, 0.57, 0.53)
 		fill = Color(0.9, 0.76, 0.5) if dirt else Color(0.72, 0.73, 0.68)
@@ -554,7 +576,7 @@ func _draw() -> void:
 		return
 	_current = _current_map_focus_id()
 	var cel_unlock: int = -1
-	if not _crown_mode:
+	if _is_campaign_map():
 		cel_unlock = int(_cel.get("unlocked_level_id", -1)) if _cel_t >= 0.0 and bool(_cel.get("level_newly_opened", true)) else -1
 	if cel_unlock != -1 and _cel_t < CEL_UNLOCK_AT:
 		_current = int(_cel.get("level_id", _current))
@@ -585,7 +607,10 @@ func _draw() -> void:
 		var cur_pos: Vector2 = cur_node["pos"]
 		if _visible(cur_pos.y, 230.0):
 			var mp := cur_pos + Vector2(0.0, -ISLAND_R * 0.55 - 48.0 + sin(_time * 3.2) * 6.0)
-			_pill(mp, "PLAY", 15, Color(1.0, 0.8, 0.25), Color(0.6, 0.36, 0.1), Color(0.4, 0.22, 0.06))
+			var focus_pill := "PLAY"
+			if _ironwall_mode and CampaignManager.has_any_ironwall_in_progress(_current):
+				focus_pill = "RESUME"
+			_pill(mp, focus_pill, 15, Color(1.0, 0.8, 0.25), Color(0.6, 0.36, 0.1), Color(0.4, 0.22, 0.06))
 			var tip := mp + Vector2(0.0, 26.0)
 			draw_colored_polygon(PackedVector2Array([tip, tip + Vector2(-9.0, -11.0), tip + Vector2(9.0, -11.0)]), Color(0.6, 0.36, 0.1))
 	if hover_id != -1:
@@ -607,7 +632,7 @@ func _draw() -> void:
 			var sc: Vector2 = sn["pos"]
 			var sa: float = 1.0 - st / 0.45
 			draw_arc(sc, ISLAND_R * 1.1, 0.0, TAU, 32, Color(1.0, 0.32, 0.22, 0.7 * sa), 4.0, true)
-	if not _crown_mode and hover_settlement and _visible(_village_pos.y, 130.0):
+	if _is_campaign_map() and hover_settlement and _visible(_village_pos.y, 130.0):
 		var vpulse: float = 0.5 + 0.5 * sin(_time * 4.0)
 		draw_arc(_village_pos, 52.0 + vpulse * 4.0, 0.0, TAU, 36, Color(1.0, 0.88, 0.42, 0.45 + vpulse * 0.25), 3.0, true)
 		_pill(_village_pos + Vector2(0, -52), "VISIT VILLAGE", 14, Color(1.0, 0.9, 0.5), Color(0.55, 0.35, 0.1), Color(0.32, 0.2, 0.08))
@@ -665,14 +690,14 @@ func _draw_fog() -> void:
 	if _view_top > TOP_MARGIN:
 		return
 	var fog_end: float = TOP_MARGIN - 110.0
-	var fog_color: Color = Color(0.94, 0.86, 0.74) if _crown_mode else Color(0.93, 0.95, 0.97)
+	var fog_color: Color = Color(0.94, 0.86, 0.74) if _crown_mode else (Color(0.86, 0.82, 0.75) if _ironwall_mode else Color(0.93, 0.95, 0.97))
 	var y := 0.0
 	while y < fog_end:
 		var a: float = 0.92 * pow(1.0 - y / fog_end, 1.4)
 		draw_rect(Rect2(0.0, y, size.x, 10.0), Color(fog_color.r, fog_color.g, fog_color.b, a))
 		y += 10.0
-	var fog_text: String = "More crown trials await..." if _crown_mode else "More lands coming soon..."
-	var text_col: Color = Color(0.52, 0.4, 0.24) if _crown_mode else Color(0.45, 0.5, 0.56)
+	var fog_text: String = "More crown trials await..." if _crown_mode else ("More fortresses await..." if _ironwall_mode else "More lands coming soon...")
+	var text_col: Color = Color(0.52, 0.4, 0.24) if _crown_mode else (Color(0.46, 0.4, 0.33) if _ironwall_mode else Color(0.45, 0.5, 0.56))
 	_text(self, Vector2(size.x * 0.5, 128.0), fog_text, 18, text_col)
 
 func _paint_node(ci: CanvasItem, n: Dictionary, focus_id: int) -> void:
@@ -711,6 +736,9 @@ func _paint_medals(ci: CanvasItem, id: int, row: Vector2) -> void:
 	if _crown_mode:
 		_paint_crown_marks(ci, id, row)
 		return
+	if _ironwall_mode:
+		_paint_ironwall_marks(ci, id, row)
+		return
 	for d in DifficultyPresets.COUNT:
 		var mpos := row + Vector2((float(d) - 1.0) * 30.0, 0.0)
 		var earned: bool = CampaignManager.has_medal(id, d)
@@ -732,6 +760,17 @@ func _paint_crown_marks(ci: CanvasItem, id: int, row: Vector2) -> void:
 		ci.draw_circle(mpos, 11.5, base.darkened(0.42))
 		ci.draw_circle(mpos, 9.6, base)
 		UiArt.draw_crown(ci, mpos, 6.0, Color(1.0, 0.9, 0.55) if earned else Color(0.78, 0.78, 0.82, 0.55), earned)
+
+## Ironwall Siege completion marks: one bronze shield per difficulty.
+func _paint_ironwall_marks(ci: CanvasItem, id: int, row: Vector2) -> void:
+	for d in DifficultyPresets.COUNT:
+		var mpos := row + Vector2((float(d) - 1.0) * 31.0, 0.0)
+		var earned: bool = CampaignManager.is_ironwall_level_completed(id, d)
+		ci.draw_circle(mpos + Vector2(0, 2), 13.0, Color(0, 0, 0, 0.18))
+		var base: Color = UiArt.difficulty_color(d) if earned else Color(0.46, 0.44, 0.42, 0.7)
+		ci.draw_circle(mpos, 11.5, base.darkened(0.46))
+		ci.draw_circle(mpos, 9.6, base)
+		UiArt.draw_ironwall_shield(ci, mpos, 6.6, Color(1.0, 0.86, 0.55) if earned else Color(0.78, 0.78, 0.8, 0.55), earned)
 
 func _paint_island(ci: CanvasItem, c: Vector2, s: float, theme: Color, unlocked: bool, current: bool) -> void:
 	var rx: float = ISLAND_R * s
@@ -760,9 +799,14 @@ func _paint_towers(ci: CanvasItem, n: Dictionary, c: Vector2, s: float, unlocked
 		var col: Color = TeamColors.for_owner(int(t["o"]))
 		if not unlocked:
 			col = MapDecor.grey(col)
-		MapDecor.ellipse(ci, p + Vector2(1, 1), 6.0 * s, 2.5 * s, Color(0, 0, 0, 0.22))
-		ci.draw_rect(Rect2(p.x - 3.5 * s, p.y - 11.0 * s, 7.0 * s, 11.0 * s), Color(0.86, 0.84, 0.8) if unlocked else Color(0.62, 0.62, 0.62))
-		ci.draw_colored_polygon(PackedVector2Array([Vector2(p.x - 5.0 * s, p.y - 10.0 * s), Vector2(p.x, p.y - 19.0 * s), Vector2(p.x + 5.0 * s, p.y - 10.0 * s)]), col)
+		var gate: bool = int(t.get("role", 0)) == 1
+		if gate:
+			ci.draw_circle(p + Vector2(0, -6.0 * s), 7.4 * s, Color(0.92, 0.7, 0.36, 0.9) if unlocked else Color(0.55, 0.55, 0.55, 0.8))
+		MapDecor.ellipse(ci, p + Vector2(1, 1), (7.4 if gate else 6.0) * s, (3.0 if gate else 2.5) * s, Color(0, 0, 0, 0.22))
+		var w: float = 8.6 if gate else 7.0
+		var h: float = 13.0 if gate else 11.0
+		ci.draw_rect(Rect2(p.x - w * 0.5 * s, p.y - h * s, w * s, h * s), Color(0.86, 0.84, 0.8) if unlocked else Color(0.62, 0.62, 0.62))
+		ci.draw_colored_polygon(PackedVector2Array([Vector2(p.x - (w * 0.5 + 1.5) * s, p.y - (h - 1.0) * s), Vector2(p.x, p.y - (h + 8.0) * s), Vector2(p.x + (w * 0.5 + 1.5) * s, p.y - (h - 1.0) * s)]), col)
 
 func _paint_flag(ci: CanvasItem, base: Vector2, col: Color) -> void:
 	var top := base + Vector2(0, -34)

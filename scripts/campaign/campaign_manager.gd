@@ -38,17 +38,26 @@ const LEVEL_LAYOUT_PATTERN := "res://resources/levels/level_%02d.tres"
 ## Crown Hunt challenge layouts are discovered separately from the campaign.
 const CROWN_LAYOUT_PATTERN := "res://resources/levels/crown_%02d.tres"
 const CROWN_EXTRA_KEY := "crown_hunt"
+## Ironwall Siege layouts/lives in their own section and save namespace.
+const IRONWALL_LAYOUT_PATTERN := "res://resources/levels/ironwall_%02d.tres"
+const IRONWALL_EXTRA_KEY := "ironwall_siege"
 ## Placeholder entries ("coming soon") fill the list up to this count.
 const MIN_LISTED_LEVELS := 5
 
 var _level_list: Array[LevelData] = []
 var _crown_level_list: Array[LevelData] = []
+var _ironwall_level_list: Array[LevelData] = []
 ## Crown Hunt run state (separate from normal campaign progression).
 var _crown_mode: bool = false
 var _current_crown_id: int = -1
 var _open_crown_panel_once: bool = false
+## Ironwall Siege run state (third standalone section).
+var _ironwall_mode: bool = false
+var _current_ironwall_id: int = -1
+var _open_ironwall_panel_once: bool = false
 ## Which map the shared campaign/crown select screen should show.
 var _menu_crown_map: bool = false
+var _menu_ironwall_map: bool = false
 var _unlocked_ids: Array[int] = [1] # Level 1 is always unlocked.
 var _tutorial_step: int = 0
 var _tutorial_skipped: bool = false
@@ -88,6 +97,7 @@ func _ready() -> void:
 	_reward_config = _load_reward_config()
 	_level_list = _build_default_level_list()
 	_crown_level_list = _build_crown_level_list()
+	_ironwall_level_list = _build_ironwall_level_list()
 	_store = ProgressStore.new(SAVE_PATH)
 	_load_progress()
 	_apply_cosmetics()
@@ -162,6 +172,36 @@ func get_crown_level(id: int) -> LevelData:
 func get_crown_level_count() -> int:
 	return _crown_level_list.size()
 
+## Ironwall Siege levels are discovered from ironwall_NN.tres files. The
+## section has its own list, save section, completion marks and rewards.
+func _build_ironwall_level_list() -> Array[LevelData]:
+	var list: Array[LevelData] = []
+	var id := 1
+	while ResourceLoader.exists(IRONWALL_LAYOUT_PATTERN % id):
+		var level := _make_level(id, "Ironwall %d" % id, LEVEL_SCENE_PATH, IRONWALL_LAYOUT_PATTERN % id)
+		_read_layout_info(level)
+		list.append(level)
+		id += 1
+	return list
+
+func get_ironwall_level_list() -> Array[LevelData]:
+	return _ironwall_level_list
+
+func get_ironwall_level(id: int) -> LevelData:
+	for level in _ironwall_level_list:
+		if level.id == id:
+			return level
+	return null
+
+func get_ironwall_level_count() -> int:
+	return _ironwall_level_list.size()
+
+func get_ironwall_level_index(id: int) -> int:
+	for i in _ironwall_level_list.size():
+		if _ironwall_level_list[i].id == id:
+			return i
+	return -1
+
 func _make_level(id: int, display_name: String, scene_path: String, layout_path: String) -> LevelData:
 	var level := LevelData.new()
 	level.id = id
@@ -193,6 +233,11 @@ func _read_layout_info(level: LevelData) -> void:
 	var hold_value: Variant = layout.get("crown_hold_seconds")
 	if _is_number(hold_value):
 		level.crown_hold_seconds = float(hold_value)
+	if layout.has_method("is_ironwall_siege") and bool(layout.call("is_ironwall_siege")):
+		level.is_ironwall_siege = true
+	var citadel_hold_value: Variant = layout.get("citadel_hold_seconds")
+	if _is_number(citadel_hold_value):
+		level.citadel_hold_seconds = float(citadel_hold_value)
 
 # --- Unlocks ---------------------------------------------------------------
 
@@ -336,7 +381,12 @@ func start_level(id: int, difficulty: int = -1, preloaded_scene: PackedScene = n
 	_focus_level_id = id
 	_crown_mode = false
 	_current_crown_id = -1
+	_open_crown_panel_once = false
+	_ironwall_mode = false
+	_current_ironwall_id = -1
+	_open_ironwall_panel_once = false
 	_menu_crown_map = false
+	_menu_ironwall_map = false
 	if preloaded_scene != null:
 		get_tree().change_scene_to_packed(preloaded_scene)
 	else:
@@ -356,7 +406,36 @@ func start_crown_level(id: int, difficulty: int = -1, preloaded_scene: PackedSce
 	_crown_mode = true
 	_current_crown_id = id
 	_open_crown_panel_once = false
+	_ironwall_mode = false
+	_current_ironwall_id = -1
+	_open_ironwall_panel_once = false
 	_menu_crown_map = true
+	_menu_ironwall_map = false
+	if preloaded_scene != null:
+		get_tree().change_scene_to_packed(preloaded_scene)
+	else:
+		get_tree().change_scene_to_file(level.scene_path)
+	return true
+
+## Opens an Ironwall Siege stage. Pass resume=false to discard any saved
+## mid-battle snapshot and start the stage from the beginning.
+func start_ironwall_level(id: int, difficulty: int = -1, preloaded_scene: PackedScene = null, resume: bool = true) -> bool:
+	var level := get_ironwall_level(id)
+	if level == null or not level.is_playable():
+		return false
+	var d: int = _difficulty if difficulty < 0 else DifficultyPresets.clamp_level(difficulty)
+	if difficulty >= 0:
+		set_difficulty(d)
+	if not resume:
+		clear_ironwall_in_progress(id, d, true)
+	_ironwall_mode = true
+	_current_ironwall_id = id
+	_open_ironwall_panel_once = false
+	_open_crown_panel_once = false
+	_crown_mode = false
+	_current_crown_id = -1
+	_menu_crown_map = false
+	_menu_ironwall_map = true
 	if preloaded_scene != null:
 		get_tree().change_scene_to_packed(preloaded_scene)
 	else:
@@ -369,10 +448,17 @@ func is_crown_mode() -> bool:
 func get_current_crown_id() -> int:
 	return _current_crown_id
 
+func is_ironwall_mode() -> bool:
+	return _ironwall_mode
+
+func get_current_ironwall_id() -> int:
+	return _current_ironwall_id
+
 ## Ask the campaign map to open on the Crown Hunt map after returning.
 func request_open_crown_panel() -> void:
 	_open_crown_panel_once = true
 	_menu_crown_map = true
+	_menu_ironwall_map = false
 
 func consume_open_crown_panel() -> bool:
 	var requested := _open_crown_panel_once
@@ -384,6 +470,26 @@ func is_menu_crown_map() -> bool:
 
 func set_menu_crown_map(on: bool) -> void:
 	_menu_crown_map = on
+	if on:
+		_menu_ironwall_map = false
+
+func request_open_ironwall_panel() -> void:
+	_open_ironwall_panel_once = true
+	_menu_ironwall_map = true
+	_menu_crown_map = false
+
+func consume_open_ironwall_panel() -> bool:
+	var requested := _open_ironwall_panel_once
+	_open_ironwall_panel_once = false
+	return requested
+
+func is_menu_ironwall_map() -> bool:
+	return _menu_ironwall_map
+
+func set_menu_ironwall_map(on: bool) -> void:
+	_menu_ironwall_map = on
+	if on:
+		_menu_crown_map = false
 
 func get_current_level_id() -> int:
 	return _current_level_id
@@ -663,6 +769,188 @@ func record_crown_victory(level_id: int, difficulty: int) -> Dictionary:
 	progression_changed.emit()
 	return {"level_id": level_id, "difficulty": d, "first_clear": first_clear}
 
+# --- Ironwall Siege progress ----------------------------------------------
+
+## First-clear coin/gem reward for an Ironwall stage on one difficulty.
+func get_ironwall_reward(level_id: int, difficulty: int) -> Dictionary:
+	var d := DifficultyPresets.clamp_level(difficulty)
+	var coins := 0
+	var gems := 0
+	if _reward_config != null:
+		var index: int = maxi(get_ironwall_level_index(level_id), 0)
+		coins = _reward_config.ironwall_coins_for(index, d)
+		gems = _reward_config.ironwall_gems_for(d)
+	var level := get_ironwall_level(level_id)
+	if level != null:
+		if d < level.reward_coins.size() and level.reward_coins[d] > 0:
+			coins = level.reward_coins[d]
+		if d < level.reward_gems.size() and level.reward_gems[d] > 0:
+			gems = level.reward_gems[d]
+	return {"coins": coins, "gems": gems}
+
+func is_ironwall_level_completed(level_id: int, difficulty: int) -> bool:
+	var section := get_extra_save(IRONWALL_EXTRA_KEY)
+	var completed_value: Variant = section.get("completed", {})
+	if typeof(completed_value) != TYPE_DICTIONARY:
+		return false
+	var level_value: Variant = (completed_value as Dictionary).get(str(level_id), {})
+	if typeof(level_value) != TYPE_DICTIONARY:
+		return false
+	var key := DifficultyPresets.key_for(DifficultyPresets.clamp_level(difficulty))
+	return _as_bool((level_value as Dictionary).get(key, false))
+
+func is_ironwall_reward_claimed(level_id: int, difficulty: int) -> bool:
+	var section := get_extra_save(IRONWALL_EXTRA_KEY)
+	var claimed_value: Variant = section.get("claimed", {})
+	if typeof(claimed_value) != TYPE_DICTIONARY:
+		return false
+	var level_value: Variant = (claimed_value as Dictionary).get(str(level_id), {})
+	if typeof(level_value) != TYPE_DICTIONARY:
+		return false
+	var key := DifficultyPresets.key_for(DifficultyPresets.clamp_level(difficulty))
+	return _as_bool((level_value as Dictionary).get(key, false))
+
+func is_ironwall_level_cleared_any(level_id: int) -> bool:
+	for d in DifficultyPresets.COUNT:
+		if is_ironwall_level_completed(level_id, d):
+			return true
+	return false
+
+func get_ironwall_cleared_count() -> int:
+	var count := 0
+	for level in _ironwall_level_list:
+		for d in DifficultyPresets.COUNT:
+			if is_ironwall_level_completed(level.id, d):
+				count += 1
+	return count
+
+func get_ironwall_max_clears() -> int:
+	return _ironwall_level_list.size() * DifficultyPresets.COUNT
+
+func _ironwall_snapshot_key(level_id: int, difficulty: int) -> String:
+	return "%d:%s" % [level_id, DifficultyPresets.key_for(DifficultyPresets.clamp_level(difficulty))]
+
+## Saved mid-battle snapshot for one Ironwall stage/difficulty, or {}.
+func get_ironwall_in_progress(level_id: int, difficulty: int) -> Dictionary:
+	var section := get_extra_save(IRONWALL_EXTRA_KEY)
+	var in_progress_value: Variant = section.get("in_progress", {})
+	if typeof(in_progress_value) != TYPE_DICTIONARY:
+		return {}
+	var key := _ironwall_snapshot_key(level_id, difficulty)
+	var snap_value: Variant = (in_progress_value as Dictionary).get(key, null)
+	if typeof(snap_value) != TYPE_DICTIONARY:
+		return {}
+	return (snap_value as Dictionary).duplicate(true)
+
+func has_ironwall_in_progress(level_id: int, difficulty: int) -> bool:
+	return not get_ironwall_in_progress(level_id, difficulty).is_empty()
+
+func has_any_ironwall_in_progress(level_id: int) -> bool:
+	for d in DifficultyPresets.COUNT:
+		if has_ironwall_in_progress(level_id, d):
+			return true
+	return false
+
+## Stores a paused mid-battle snapshot. Saved immediately by default so a
+## killed/backgrounded app can resume from the same moment.
+func set_ironwall_in_progress(level_id: int, difficulty: int, snapshot: Dictionary, save_now: bool = true) -> void:
+	var section := get_extra_save(IRONWALL_EXTRA_KEY)
+	var in_progress: Dictionary = {}
+	var previous: Variant = section.get("in_progress", {})
+	if typeof(previous) == TYPE_DICTIONARY:
+		in_progress = (previous as Dictionary).duplicate(true)
+	in_progress[_ironwall_snapshot_key(level_id, difficulty)] = snapshot.duplicate(true)
+	section["in_progress"] = in_progress
+	set_extra_save(IRONWALL_EXTRA_KEY, section)
+	if save_now:
+		_save_progress()
+
+func clear_ironwall_in_progress(level_id: int, difficulty: int, save_now: bool = true) -> void:
+	var section := get_extra_save(IRONWALL_EXTRA_KEY)
+	var previous: Variant = section.get("in_progress", {})
+	if typeof(previous) != TYPE_DICTIONARY:
+		return
+	var in_progress: Dictionary = (previous as Dictionary).duplicate(true)
+	var key := _ironwall_snapshot_key(level_id, difficulty)
+	if not in_progress.has(key):
+		return
+	in_progress.erase(key)
+	section["in_progress"] = in_progress
+	set_extra_save(IRONWALL_EXTRA_KEY, section)
+	if save_now:
+		_save_progress()
+
+## Marks an Ironwall clear, pays its first-clear reward once, removes any
+## resume snapshot and saves immediately. Mirrors record_victory()'s result
+## shape so the shared result screen can display it.
+func record_ironwall_victory(level_id: int, difficulty: int) -> Dictionary:
+	var d := DifficultyPresets.clamp_level(difficulty)
+	var dkey := DifficultyPresets.key_for(d)
+	var result := {
+		"level_id": level_id,
+		"difficulty": d,
+		"first_clear": false,
+		"medal_new": false,
+		"coins": 0,
+		"gems": 0,
+		"reward_already_claimed": false,
+		"unlocked_level_id": -1,
+		"unlocked_difficulty": -1,
+		"level_newly_opened": false,
+		"total_coins": _coins,
+		"total_gems": _gems,
+	}
+	if get_ironwall_level(level_id) == null:
+		push_warning("CampaignManager: Ironwall victory on unknown level id %d" % level_id)
+		return result
+	var section := get_extra_save(IRONWALL_EXTRA_KEY)
+	var completed: Dictionary = {}
+	var completed_value: Variant = section.get("completed", {})
+	if typeof(completed_value) == TYPE_DICTIONARY:
+		completed = (completed_value as Dictionary).duplicate(true)
+	var claimed: Dictionary = {}
+	var claimed_value: Variant = section.get("claimed", {})
+	if typeof(claimed_value) == TYPE_DICTIONARY:
+		claimed = (claimed_value as Dictionary).duplicate(true)
+	var level_done: Dictionary = {}
+	var done_value: Variant = completed.get(str(level_id), {})
+	if typeof(done_value) == TYPE_DICTIONARY:
+		level_done = (done_value as Dictionary).duplicate()
+	result["first_clear"] = not _as_bool(level_done.get(dkey, false))
+	level_done[dkey] = true
+	completed[str(level_id)] = level_done
+	var level_claimed: Dictionary = {}
+	var claim_value: Variant = claimed.get(str(level_id), {})
+	if typeof(claim_value) == TYPE_DICTIONARY:
+		level_claimed = (claim_value as Dictionary).duplicate()
+	if _as_bool(level_claimed.get(dkey, false)):
+		result["reward_already_claimed"] = true
+	else:
+		var reward := get_ironwall_reward(level_id, d)
+		var coins: int = int(reward["coins"])
+		var gems: int = int(reward["gems"])
+		_coins += coins
+		_gems += gems
+		level_claimed[dkey] = true
+		result["coins"] = coins
+		result["gems"] = gems
+	claimed[str(level_id)] = level_claimed
+	section["completed"] = completed
+	section["claimed"] = claimed
+	var in_progress: Dictionary = {}
+	var in_progress_value: Variant = section.get("in_progress", {})
+	if typeof(in_progress_value) == TYPE_DICTIONARY:
+		in_progress = (in_progress_value as Dictionary).duplicate(true)
+	in_progress.erase(_ironwall_snapshot_key(level_id, d))
+	section["in_progress"] = in_progress
+	set_extra_save(IRONWALL_EXTRA_KEY, section)
+	result["total_coins"] = _coins
+	result["total_gems"] = _gems
+	_save_progress()
+	progression_changed.emit()
+	wallet_changed.emit(_coins, _gems)
+	return result
+
 static func _blank_entry() -> Dictionary:
 	return {"completed": false, "medal": false, "reward_claimed": false, "wins": 0}
 
@@ -918,7 +1206,11 @@ func _reset_state() -> void:
 	_crown_mode = false
 	_current_crown_id = -1
 	_open_crown_panel_once = false
+	_ironwall_mode = false
+	_current_ironwall_id = -1
+	_open_ironwall_panel_once = false
 	_menu_crown_map = false
+	_menu_ironwall_map = false
 	_extra_save = {}
 	_royal_buildings = {}
 	_load_cosmetics({})

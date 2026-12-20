@@ -81,6 +81,46 @@ static func draw_crown(ci: CanvasItem, c: Vector2, r: float, color: Color = Colo
 	ci.draw_circle(Vector2(c.x + half * 1.02, top), r * 0.14, gem_color)
 	ci.draw_circle(Vector2(c.x, bottom + r * 0.16), r * 0.1, gem_color)
 
+## Ironwall Siege emblem: bronze/steel shield with a dark portcullis gate.
+static func draw_ironwall_shield(ci: CanvasItem, c: Vector2, r: float, color: Color = Color(0.86, 0.66, 0.34), earned: bool = true) -> void:
+	var base: Color = color if earned else Color(0.56, 0.57, 0.62, 0.55)
+	var shield := PackedVector2Array([
+		c + Vector2(-r * 0.86, -r * 0.92),
+		c + Vector2(r * 0.86, -r * 0.92),
+		c + Vector2(r * 0.86, -r * 0.05),
+		c + Vector2(0.0, r * 0.98),
+		c + Vector2(-r * 0.86, -r * 0.05),
+	])
+	var shadow := PackedVector2Array()
+	var inner := PackedVector2Array()
+	for p in shield:
+		shadow.append(p + Vector2(0.0, r * 0.13))
+		inner.append(c + (p - c) * 0.82)
+	ci.draw_colored_polygon(shadow, Color(0, 0, 0, 0.28))
+	ci.draw_colored_polygon(shield, base.darkened(0.42))
+	ci.draw_colored_polygon(inner, base)
+	# Crenellated crown edge along the top.
+	var top_y := c.y - r * 0.92
+	for i in 3:
+		var bx: float = c.x + (float(i) - 1.0) * r * 0.42 - r * 0.14
+		ci.draw_rect(Rect2(bx, top_y - r * 0.18, r * 0.28, r * 0.24), base.darkened(0.32))
+	# Portcullis / gate: dark iron arch with bronze bars.
+	var iron := Color(0.18, 0.2, 0.23, 0.95) if earned else Color(0.32, 0.33, 0.37, 0.8)
+	var gate_w := r * 0.72
+	var gate_h := r * 0.86
+	var gate_x := c.x - gate_w * 0.5
+	var gate_y := c.y - r * 0.32
+	ci.draw_rect(Rect2(gate_x, gate_y, gate_w, gate_h), iron)
+	ci.draw_circle(Vector2(c.x, gate_y), gate_w * 0.5, iron)
+	var bar_col: Color = base.lightened(0.25) if earned else Color(0.66, 0.68, 0.72, 0.55)
+	for i in 3:
+		var lx: float = gate_x + gate_w * (0.2 + 0.3 * float(i))
+		ci.draw_line(Vector2(lx, gate_y - gate_w * 0.3), Vector2(lx, gate_y + gate_h), bar_col, maxf(1.1, r * 0.09), true)
+	for j in 2:
+		var ly: float = gate_y + gate_h * (0.36 + 0.34 * float(j))
+		ci.draw_line(Vector2(gate_x, ly), Vector2(gate_x + gate_w, ly), bar_col, maxf(1.1, r * 0.09), true)
+	ci.draw_polyline(PackedVector2Array([shield[0], shield[1], shield[2], shield[3], shield[4], shield[0]]), base.darkened(0.5), maxf(1.3, r * 0.14), true)
+
 static func draw_coin(ci: CanvasItem, c: Vector2, r: float) -> void:
 	ci.draw_circle(c + Vector2(0, r * 0.12), r, Color(0, 0, 0, 0.25))
 	ci.draw_circle(c, r, COIN_COLOR.darkened(0.32))

@@ -11,9 +11,14 @@ extends Resource
 ## to the player AND to ENEMY (free-for-all). Values 0..2 are unchanged so
 ## existing level resources stay valid.
 enum Owner { NEUTRAL, PLAYER, ENEMY, ENEMY2 }
+## Ironwall Siege tower role. Values match TowerSpawn.role.
+enum Role { NORMAL, GATE, WALL_TOWER, CITADEL, CAMP }
 
 @export var id: int = 0
 @export var owner_type: Owner = Owner.NEUTRAL
+## Ironwall Siege role (NORMAL outside that mode) and wall layer index.
+@export var role: int = Role.NORMAL
+@export var layer_index: int = 0
 ## Fixed world position on the map. Kept as data (not baked into a scene
 ## transform); it comes from the level's LevelLayout (TowerSpawn.position).
 @export var world_position: Vector3 = Vector3.ZERO

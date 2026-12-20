@@ -20,6 +20,18 @@ extends Resource
 ## touching UI code.
 @export var map_ad_base_coins: int = 200
 @export var map_ad_coins_per_clear: PackedInt32Array = PackedInt32Array([20, 30, 40])
+## Ironwall Siege first-clear rewards. Coins grow with the stage index; gems
+## are a per-difficulty first-clear bonus (indexed by Difficulty.Level).
+@export var ironwall_base_coins: PackedInt32Array = PackedInt32Array([80, 160, 280])
+@export var ironwall_coins_per_level: PackedInt32Array = PackedInt32Array([10, 20, 35])
+@export var ironwall_gems: PackedInt32Array = PackedInt32Array([0, 1, 2])
+
+func ironwall_coins_for(stage_index: int, difficulty: int) -> int:
+	var d := clampi(difficulty, 0, 2)
+	return _at(ironwall_base_coins, d) + _at(ironwall_coins_per_level, d) * maxi(stage_index, 0)
+
+func ironwall_gems_for(difficulty: int) -> int:
+	return _at(ironwall_gems, clampi(difficulty, 0, 2))
 
 func coins_for(level_index: int, difficulty: int) -> int:
 	var d := clampi(difficulty, 0, 2)

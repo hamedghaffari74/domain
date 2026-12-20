@@ -5,10 +5,10 @@ extends Control
 
 const UiArt := preload("res://scripts/ui/ui_art.gd")
 
-enum Kind { MEDAL, COIN, GEM, DIFFICULTY, LOCK, CHECK, CROWN }
+enum Kind { MEDAL, COIN, GEM, DIFFICULTY, LOCK, CHECK, CROWN, IRONWALL }
 
 ## One of Kind (stored as int so callers can pass Kind values directly).
-@export_enum("Medal", "Coin", "Gem", "Difficulty", "Lock", "Check") var kind: int = Kind.MEDAL
+@export_enum("Medal", "Coin", "Gem", "Difficulty", "Lock", "Check", "Crown", "Ironwall") var kind: int = Kind.MEDAL
 ## Medal tier / difficulty: 0 Easy-Bronze, 1 Normal-Silver, 2 Hard-Gold.
 @export_range(0, 2) var tier: int = 0
 ## false draws a grey silhouette (unearned medal, unavailable badge).
@@ -62,3 +62,5 @@ func _draw() -> void:
 			UiArt.draw_check(self, c, r * 0.85)
 		Kind.CROWN:
 			UiArt.draw_crown(self, c, r * 0.9, UiArt.COIN_COLOR, earned)
+		Kind.IRONWALL:
+			UiArt.draw_ironwall_shield(self, c, r * 0.9, Color(0.86, 0.66, 0.34), earned)

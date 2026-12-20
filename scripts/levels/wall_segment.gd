@@ -11,3 +11,6 @@ extends Resource
 @export var start: Vector2 = Vector2.ZERO
 ## End point of the wall in map units.
 @export var end: Vector2 = Vector2.ZERO
+## Ironwall Siege layer index (1..N; 0 outside that mode). Used by the HUD
+## layer tracker and by the siege AI to plan breaches in order.
+@export var layer_index: int = 0

@@ -27,6 +27,9 @@ extends Resource
 ## Crown Hunt mode: capture and hold the Crown Tower for crown_hold_seconds.
 @export var is_crown_hunt: bool = false
 @export var crown_hold_seconds: float = 0.0
+## Ironwall Siege mode: break layered walls and hold the enemy Citadel.
+@export var is_ironwall_siege: bool = false
+@export var citadel_hold_seconds: float = 0.0
 
 func is_playable() -> bool:
 	return not scene_path.is_empty()

@@ -1,0 +1,327 @@
+[gd_resource type="Resource" script_class="LevelLayout" format=3]
+
+[ext_resource type="Resource" path="res://resources/configs/ironwall_game_config.tres" id="1_38mmd"]
+[ext_resource type="Script" path="res://scripts/levels/level_layout.gd" id="1_fcj4g"]
+[ext_resource type="Script" path="res://scripts/levels/tower_spawn.gd" id="2_38mmd"]
+[ext_resource type="Script" path="res://scripts/levels/wall_segment.gd" id="3_pp4ns"]
+
+[sub_resource type="Resource" id="Resource_38mmd"]
+script = ExtResource("2_38mmd")
+owner_type = 1
+position = Vector2(-3.5, 18)
+soldiers = 22
+role = 4
+
+[sub_resource type="Resource" id="Resource_pp4ns"]
+script = ExtResource("2_38mmd")
+id = 2
+owner_type = 1
+position = Vector2(4.5, 17.6)
+soldiers = 17
+
+[sub_resource type="Resource" id="Resource_ts6vr"]
+script = ExtResource("2_38mmd")
+id = 3
+owner_type = 2
+position = Vector2(3.5, -18)
+soldiers = 12
+role = 3
+layer_index = 6
+
+[sub_resource type="Resource" id="Resource_jab6b"]
+script = ExtResource("2_38mmd")
+id = 4
+owner_type = 2
+position = Vector2(-4.5, -17.6)
+soldiers = 12
+layer_index = 6
+
+[sub_resource type="Resource" id="Resource_8ok4i"]
+script = ExtResource("2_38mmd")
+id = 5
+owner_type = 2
+position = Vector2(10.5, -17.2)
+soldiers = 12
+layer_index = 6
+
+[sub_resource type="Resource" id="Resource_efxfv"]
+script = ExtResource("2_38mmd")
+id = 6
+position = Vector2(-6, 13)
+soldiers = 80
+role = 1
+layer_index = 1
+capacity = 92
+
+[sub_resource type="Resource" id="Resource_8jv2y"]
+script = ExtResource("2_38mmd")
+id = 7
+position = Vector2(-13.5, 14.45)
+soldiers = 10
+role = 2
+layer_index = 1
+
+[sub_resource type="Resource" id="Resource_bx1r5"]
+script = ExtResource("2_38mmd")
+id = 8
+position = Vector2(13.5, 14.45)
+soldiers = 10
+role = 2
+layer_index = 1
+
+[sub_resource type="Resource" id="Resource_vj40b"]
+script = ExtResource("2_38mmd")
+id = 9
+position = Vector2(-17.5, 11.55)
+soldiers = 10
+role = 2
+layer_index = 1
+
+[sub_resource type="Resource" id="Resource_t38ef"]
+script = ExtResource("2_38mmd")
+id = 10
+position = Vector2(17.5, 11.55)
+soldiers = 10
+role = 2
+layer_index = 1
+
+[sub_resource type="Resource" id="Resource_iirhe"]
+script = ExtResource("2_38mmd")
+id = 11
+position = Vector2(6, 6.5)
+soldiers = 100
+role = 1
+layer_index = 2
+capacity = 112
+
+[sub_resource type="Resource" id="Resource_mys7x"]
+script = ExtResource("2_38mmd")
+id = 12
+position = Vector2(-21, 7.95)
+soldiers = 11
+role = 2
+layer_index = 2
+
+[sub_resource type="Resource" id="Resource_emnur"]
+script = ExtResource("2_38mmd")
+id = 13
+position = Vector2(21, 7.95)
+soldiers = 11
+role = 2
+layer_index = 2
+
+[sub_resource type="Resource" id="Resource_swg8t"]
+script = ExtResource("2_38mmd")
+id = 14
+position = Vector2(-13.5, 5.05)
+soldiers = 11
+role = 2
+layer_index = 2
+
+[sub_resource type="Resource" id="Resource_6tk1x"]
+script = ExtResource("2_38mmd")
+id = 15
+position = Vector2(13.5, 5.05)
+soldiers = 11
+role = 2
+layer_index = 2
+
+[sub_resource type="Resource" id="Resource_7cgh7"]
+script = ExtResource("2_38mmd")
+id = 16
+position = Vector2(-5.5, 0)
+soldiers = 125
+role = 1
+layer_index = 3
+capacity = 137
+
+[sub_resource type="Resource" id="Resource_i0bd8"]
+script = ExtResource("2_38mmd")
+id = 17
+position = Vector2(-17.5, 1.45)
+soldiers = 12
+role = 2
+layer_index = 3
+
+[sub_resource type="Resource" id="Resource_668r0"]
+script = ExtResource("2_38mmd")
+id = 18
+position = Vector2(17.5, 1.45)
+soldiers = 12
+role = 2
+layer_index = 3
+
+[sub_resource type="Resource" id="Resource_72nat"]
+script = ExtResource("2_38mmd")
+id = 19
+position = Vector2(-21, -1.45)
+soldiers = 12
+role = 2
+layer_index = 3
+
+[sub_resource type="Resource" id="Resource_qtk7w"]
+script = ExtResource("2_38mmd")
+id = 20
+position = Vector2(21, -1.45)
+soldiers = 12
+role = 2
+layer_index = 3
+
+[sub_resource type="Resource" id="Resource_bng37"]
+script = ExtResource("2_38mmd")
+id = 21
+position = Vector2(6, -6.5)
+soldiers = 150
+role = 1
+layer_index = 4
+capacity = 162
+
+[sub_resource type="Resource" id="Resource_hepj7"]
+script = ExtResource("2_38mmd")
+id = 22
+position = Vector2(-13.5, -5.05)
+soldiers = 13
+role = 2
+layer_index = 4
+
+[sub_resource type="Resource" id="Resource_38uuf"]
+script = ExtResource("2_38mmd")
+id = 23
+position = Vector2(13.5, -5.05)
+soldiers = 13
+role = 2
+layer_index = 4
+
+[sub_resource type="Resource" id="Resource_11xji"]
+script = ExtResource("2_38mmd")
+id = 24
+position = Vector2(-17.5, -7.95)
+soldiers = 13
+role = 2
+layer_index = 4
+
+[sub_resource type="Resource" id="Resource_rbq4e"]
+script = ExtResource("2_38mmd")
+id = 25
+position = Vector2(17.5, -7.95)
+soldiers = 13
+role = 2
+layer_index = 4
+
+[sub_resource type="Resource" id="Resource_revf8"]
+script = ExtResource("2_38mmd")
+id = 26
+position = Vector2(-5, -13)
+soldiers = 185
+role = 1
+layer_index = 5
+capacity = 197
+
+[sub_resource type="Resource" id="Resource_2d1qx"]
+script = ExtResource("2_38mmd")
+id = 27
+position = Vector2(-21, -11.55)
+soldiers = 14
+role = 2
+layer_index = 5
+
+[sub_resource type="Resource" id="Resource_x56sq"]
+script = ExtResource("2_38mmd")
+id = 28
+position = Vector2(21, -11.55)
+soldiers = 14
+role = 2
+layer_index = 5
+
+[sub_resource type="Resource" id="Resource_p6677"]
+script = ExtResource("2_38mmd")
+id = 29
+position = Vector2(-13.5, -14.45)
+soldiers = 14
+role = 2
+layer_index = 5
+
+[sub_resource type="Resource" id="Resource_iyfkp"]
+script = ExtResource("2_38mmd")
+id = 30
+position = Vector2(13.5, -14.45)
+soldiers = 14
+role = 2
+layer_index = 5
+
+[sub_resource type="Resource" id="Resource_a8xk3"]
+script = ExtResource("3_pp4ns")
+start = Vector2(-26.8, 13)
+end = Vector2(-8.3, 13)
+layer_index = 1
+
+[sub_resource type="Resource" id="Resource_aa3fx"]
+script = ExtResource("3_pp4ns")
+start = Vector2(-3.7, 13)
+end = Vector2(26.8, 13)
+layer_index = 1
+
+[sub_resource type="Resource" id="Resource_mt2wm"]
+script = ExtResource("3_pp4ns")
+start = Vector2(-26.8, 6.5)
+end = Vector2(3.7, 6.5)
+layer_index = 2
+
+[sub_resource type="Resource" id="Resource_dkkly"]
+script = ExtResource("3_pp4ns")
+start = Vector2(8.3, 6.5)
+end = Vector2(26.8, 6.5)
+layer_index = 2
+
+[sub_resource type="Resource" id="Resource_smsyc"]
+script = ExtResource("3_pp4ns")
+start = Vector2(-26.8, 0)
+end = Vector2(-7.8, 0)
+layer_index = 3
+
+[sub_resource type="Resource" id="Resource_q0okn"]
+script = ExtResource("3_pp4ns")
+start = Vector2(-3.2, 0)
+end = Vector2(26.8, 0)
+layer_index = 3
+
+[sub_resource type="Resource" id="Resource_guhbk"]
+script = ExtResource("3_pp4ns")
+start = Vector2(-26.8, -6.5)
+end = Vector2(3.7, -6.5)
+layer_index = 4
+
+[sub_resource type="Resource" id="Resource_40fea"]
+script = ExtResource("3_pp4ns")
+start = Vector2(8.3, -6.5)
+end = Vector2(26.8, -6.5)
+layer_index = 4
+
+[sub_resource type="Resource" id="Resource_j6588"]
+script = ExtResource("3_pp4ns")
+start = Vector2(-26.8, -13)
+end = Vector2(-7.3, -13)
+layer_index = 5
+
+[sub_resource type="Resource" id="Resource_j7dtj"]
+script = ExtResource("3_pp4ns")
+start = Vector2(-2.7, -13)
+end = Vector2(26.8, -13)
+layer_index = 5
+
+[resource]
+script = ExtResource("1_fcj4g")
+map_size = Vector2(50, 44)
+towers = [SubResource("Resource_38mmd"), SubResource("Resource_pp4ns"), SubResource("Resource_ts6vr"), SubResource("Resource_jab6b"), SubResource("Resource_8ok4i"), SubResource("Resource_efxfv"), SubResource("Resource_8jv2y"), SubResource("Resource_bx1r5"), SubResource("Resource_vj40b"), SubResource("Resource_t38ef"), SubResource("Resource_iirhe"), SubResource("Resource_mys7x"), SubResource("Resource_emnur"), SubResource("Resource_swg8t"), SubResource("Resource_6tk1x"), SubResource("Resource_7cgh7"), SubResource("Resource_i0bd8"), SubResource("Resource_668r0"), SubResource("Resource_72nat"), SubResource("Resource_qtk7w"), SubResource("Resource_bng37"), SubResource("Resource_hepj7"), SubResource("Resource_38uuf"), SubResource("Resource_11xji"), SubResource("Resource_rbq4e"), SubResource("Resource_revf8"), SubResource("Resource_2d1qx"), SubResource("Resource_x56sq"), SubResource("Resource_p6677"), SubResource("Resource_iyfkp")]
+walls = [SubResource("Resource_a8xk3"), SubResource("Resource_aa3fx"), SubResource("Resource_mt2wm"), SubResource("Resource_dkkly"), SubResource("Resource_smsyc"), SubResource("Resource_q0okn"), SubResource("Resource_guhbk"), SubResource("Resource_40fea"), SubResource("Resource_j6588"), SubResource("Resource_j7dtj")]
+objective = 2
+citadel_tower_id = 3
+camp_tower_id = 1
+siege_layer_names = PackedStringArray("Outer Wall", "Second Wall", "Middle Wall", "Fourth Wall", "Inner Wall")
+config = ExtResource("1_38mmd")
+display_name = "Citadel Approach"
+description = "Five walls, five gate keeps and a long march to the enemy Citadel."
+scenery_seed = 20261534
+scenery_count = 50
+reward_coins = PackedInt32Array()
+reward_gems = PackedInt32Array()

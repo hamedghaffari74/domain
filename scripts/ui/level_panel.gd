@@ -5,6 +5,7 @@ extends Control
 ## Replaces the old difficulty dropdown. Built entirely in code.
 
 signal play_requested(level_id: int, difficulty: int)
+signal restart_requested(level_id: int, difficulty: int)
 signal closed
 
 const UiArt := preload("res://scripts/ui/ui_art.gd")
@@ -19,6 +20,7 @@ const TEXT_DARK := Color(0.3, 0.2, 0.1)
 var _level: LevelData
 var _difficulty := 1
 var _crown_mode := false
+var _ironwall_mode := false
 var _dim: ColorRect
 var _card: PanelContainer
 var _title: Label
@@ -26,7 +28,9 @@ var _subtitle: Label
 var _preview: MapPreview
 var _desc: Label
 var _cards: Array[Button] = []
+var _actions: HBoxContainer
 var _play: Button
+var _restart: Button
 var _tween: Tween
 
 func _ready() -> void:
@@ -94,6 +98,20 @@ func _build() -> void:
 		btn.pressed.connect(_select.bind(d))
 		row.add_child(btn)
 		_cards.append(btn)
+	_actions = HBoxContainer.new()
+	_actions.alignment = BoxContainer.ALIGNMENT_CENTER
+	_actions.add_theme_constant_override("separation", 10)
+	col.add_child(_actions)
+	_restart = Button.new()
+	_restart.text = "RESTART"
+	_restart.focus_mode = Control.FOCUS_NONE
+	_restart.custom_minimum_size = Vector2(140, 56)
+	_restart.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	UiArt.style_button(_restart, Color(0.62, 0.34, 0.24), 17)
+	_restart.set_meta(&"ui_sound", &"confirm")
+	_restart.pressed.connect(_on_restart)
+	_restart.visible = false
+	_actions.add_child(_restart)
 	_play = Button.new()
 	_play.text = "PLAY"
 	_play.focus_mode = Control.FOCUS_NONE
@@ -102,7 +120,7 @@ func _build() -> void:
 	UiArt.style_button(_play, Color(0.36, 0.7, 0.28), 26)
 	_play.set_meta(&"ui_sound", &"confirm")
 	_play.pressed.connect(_on_play)
-	col.add_child(_play)
+	_actions.add_child(_play)
 
 func _label(parent: Control, font_size: int, color: Color) -> Label:
 	var l := Label.new()
@@ -128,13 +146,15 @@ func _hbox(parent: Control) -> HBoxContainer:
 	return h
 
 ## Opens the panel for a level (must be unlocked and playable). In crown_mode
-## every difficulty is open immediately, completion is tracked by Crown Hunt
-## and no campaign coins/gems/medals are shown.
-func open(level: LevelData, crown_mode: bool = false) -> void:
+## and ironwall_mode every difficulty is open immediately and completion is
+## tracked by that section's own progress. Ironwall also shows its coin/gem
+## reward, a Resume/Restart action when a paused run exists, and its walls.
+func open(level: LevelData, crown_mode: bool = false, ironwall_mode: bool = false) -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_level = level
-	_crown_mode = crown_mode
-	if _crown_mode:
+	_ironwall_mode = ironwall_mode
+	_crown_mode = crown_mode and not ironwall_mode
+	if _crown_mode or _ironwall_mode:
 		_difficulty = DifficultyPresets.clamp_level(CampaignManager.get_difficulty())
 	else:
 		# Default to the last used difficulty if it is open here, otherwise the
@@ -142,21 +162,37 @@ func open(level: LevelData, crown_mode: bool = false) -> void:
 		_difficulty = CampaignManager.get_unlocked_difficulty(level.id, CampaignManager.get_difficulty())
 		if _difficulty < 0:
 			_difficulty = DifficultyPresets.Level.EASY
-	_subtitle.text = ("CROWN %d" % level.id) if _crown_mode else ("LEVEL %d" % level.id)
+	if _crown_mode:
+		_subtitle.text = "CROWN %d" % level.id
+	elif _ironwall_mode:
+		_subtitle.text = "IRONWALL %d" % level.id
+	else:
+		_subtitle.text = "LEVEL %d" % level.id
 	_title.text = level.get_title()
 	var desc_text: String = level.description
 	if desc_text.is_empty():
-		desc_text = "Capture and hold the Crown Tower." if _crown_mode else "Capture every tower to win."
+		if _crown_mode:
+			desc_text = "Capture and hold the Crown Tower."
+		elif _ironwall_mode:
+			desc_text = "Break through the layered walls, capture the Citadel and hold it."
+		else:
+			desc_text = "Capture every tower to win."
 	if _crown_mode:
 		var hold_seconds: float = level.crown_hold_seconds
 		if hold_seconds <= 0.0:
 			hold_seconds = 15.0
 		desc_text += "\nHold the Crown Tower for %d seconds to win." % int(round(hold_seconds))
+	elif _ironwall_mode:
+		var hold_seconds: float = level.citadel_hold_seconds
+		if hold_seconds <= 0.0:
+			hold_seconds = 9.0
+		desc_text += "\nCapture the Citadel and hold it for %d seconds. Defend your Camp Keep!" % int(round(hold_seconds))
 	_desc.text = desc_text
 	_preview.set_layout_path(level.layout_path)
 	for d in _cards.size():
 		_fill_card(_cards[d], d)
 	_style_cards()
+	_refresh_action()
 	visible = true
 	AudioManager.play_ui(&"open")
 	_animate(true)
@@ -170,14 +206,16 @@ func close_panel() -> void:
 func _fill_card(btn: Button, d: int) -> void:
 	for child in btn.get_children():
 		child.queue_free()
-	var locked: bool = (not _crown_mode) and (not CampaignManager.is_difficulty_unlocked(_level.id, d))
+	var locked: bool = (not _crown_mode and not _ironwall_mode) and (not CampaignManager.is_difficulty_unlocked(_level.id, d))
 	btn.disabled = locked
 	var done: bool
 	if _crown_mode:
 		done = CampaignManager.is_crown_level_completed(_level.id, d)
+	elif _ironwall_mode:
+		done = CampaignManager.is_ironwall_level_completed(_level.id, d)
 	else:
 		done = CampaignManager.is_difficulty_completed(_level.id, d)
-	var medal: bool = (not _crown_mode) and CampaignManager.has_medal(_level.id, d)
+	var medal: bool = (not _crown_mode and not _ironwall_mode) and CampaignManager.has_medal(_level.id, d)
 	var v := VBoxContainer.new()
 	v.set_anchors_preset(Control.PRESET_FULL_RECT)
 	v.offset_left = 6
@@ -196,11 +234,37 @@ func _fill_card(btn: Button, d: int) -> void:
 	_icon(top, GameIcon.Kind.DIFFICULTY, d, true, 36)
 	if _crown_mode:
 		_icon(top, GameIcon.Kind.CROWN, d, done, 36)
+	elif _ironwall_mode:
+		_icon(top, GameIcon.Kind.IRONWALL, d, done, 36)
 	else:
 		_icon(top, GameIcon.Kind.MEDAL, d, medal, 36, medal)
 	var title_lbl := _label(v, 19, UiArt.difficulty_color(d).darkened(0.35))
 	title_lbl.text = DifficultyPresets.label_for(d)
 	title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	if _ironwall_mode:
+		var hold_lbl := _label(v, 14, TEXT_DARK)
+		hold_lbl.text = "Hold the Citadel"
+		hold_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		var reward: Dictionary = CampaignManager.get_ironwall_reward(_level.id, d)
+		var claimed: bool = CampaignManager.is_ironwall_reward_claimed(_level.id, d)
+		var rewards := _hbox(v)
+		_icon(rewards, GameIcon.Kind.COIN, 0, true, 20)
+		_label(rewards, 16, TEXT_DARK).text = "+%d" % int(reward["coins"])
+		if int(reward["gems"]) > 0:
+			_icon(rewards, GameIcon.Kind.GEM, 0, true, 20)
+			_label(rewards, 16, TEXT_DARK).text = "+%d" % int(reward["gems"])
+		if claimed:
+			rewards.modulate.a = 0.45
+		var status_i := _hbox(v)
+		if done:
+			_icon(status_i, GameIcon.Kind.CHECK, 0, true, 18)
+			_label(status_i, 14, Color(0.25, 0.55, 0.25)).text = "Cleared" + (" - claimed" if claimed else "")
+		else:
+			_label(status_i, 14, Color(0.5, 0.45, 0.4)).text = "Not cleared"
+		var secure_lbl := _label(v, 13, UiArt.medal_color(d).darkened(0.4) if done else Color(0.55, 0.52, 0.5))
+		secure_lbl.text = "Ironwall secured" if done else "Citadel unclaimed"
+		secure_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		return
 	if _crown_mode:
 		var hold_lbl := _label(v, 15, TEXT_DARK)
 		hold_lbl.text = "Hold the crown"
@@ -281,18 +345,38 @@ func _style_cards() -> void:
 func _select(d: int) -> void:
 	_difficulty = d
 	_style_cards()
+	_refresh_action()
 	var t := create_tween()
 	t.tween_property(_cards[d], "scale", Vector2(1.1, 1.1), 0.08)
 	t.tween_property(_cards[d], "scale", Vector2(1.04, 1.04), 0.12)
 
+## Ironwall Siege: the main button becomes RESUME when a paused run exists for
+## the selected level + difficulty; Restart discards it and starts fresh.
+func _refresh_action() -> void:
+	if _play == null or _restart == null:
+		return
+	if _ironwall_mode and _level != null:
+		var has_resume: bool = CampaignManager.has_ironwall_in_progress(_level.id, _difficulty)
+		_play.text = "RESUME" if has_resume else "PLAY"
+		UiArt.style_button(_play, Color(0.76, 0.52, 0.2) if has_resume else Color(0.36, 0.7, 0.28), 26)
+		_restart.visible = has_resume
+	else:
+		_play.text = "PLAY"
+		_restart.visible = false
+
 func _on_play() -> void:
 	if _level == null:
 		return
-	if _crown_mode:
+	if _crown_mode or _ironwall_mode:
 		play_requested.emit(_level.id, _difficulty)
 		return
 	if CampaignManager.is_difficulty_unlocked(_level.id, _difficulty):
 		play_requested.emit(_level.id, _difficulty)
+
+func _on_restart() -> void:
+	if _level == null or not _ironwall_mode:
+		return
+	restart_requested.emit(_level.id, _difficulty)
 
 func _on_dim_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and (event as InputEventMouseButton).pressed:

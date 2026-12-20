@@ -4,7 +4,7 @@ extends Control
 
 const UiArt := preload("res://scripts/ui/ui_art.gd")
 
-enum Kind { CAMPAIGN, CROWN, VILLAGE }
+enum Kind { CAMPAIGN, CROWN, VILLAGE, IRONWALL }
 
 const OUTLINE := Color(0.27, 0.17, 0.09)
 const PARCHMENT := Color(0.98, 0.9, 0.68)
@@ -35,6 +35,8 @@ func _draw() -> void:
 			_draw_crown(c, r)
 		Kind.VILLAGE:
 			_draw_village(c, r)
+		Kind.IRONWALL:
+			_draw_ironwall(c, r)
 		_:
 			_draw_map(c, r)
 
@@ -96,6 +98,18 @@ func _draw_crown(c: Vector2, r: float) -> void:
 		var sr: float = r * float(s[2])
 		draw_colored_polygon(UiArt.star_points(sp, sr, sr * 0.42, 4, -PI * 0.5), Color(1.0, 0.95, 0.68))
 		draw_circle(sp, sr * 0.25, Color(1, 1, 0.9))
+
+func _draw_ironwall(c: Vector2, r: float) -> void:
+	# Bronze shield with a dark portcullis gate (Ironwall Siege tab).
+	var shadow := PackedVector2Array()
+	for i in 18:
+		var a: float = TAU * float(i) / 18.0
+		shadow.append(c + Vector2(cos(a) * r * 0.72, r * 0.68 + sin(a) * r * 0.12))
+	draw_colored_polygon(shadow, Color(0, 0, 0, 0.18))
+	UiArt.draw_ironwall_shield(self, c + Vector2(0.0, r * 0.02), r * 0.88, Color(0.9, 0.68, 0.34), true)
+	# Two small rivets/sparkle accents on the corners.
+	var spark := c + Vector2(r * 0.66, -r * 0.62)
+	draw_colored_polygon(UiArt.star_points(spark, r * 0.12, r * 0.045, 4, -PI * 0.5), Color(1.0, 0.93, 0.68))
 
 func _draw_village(c: Vector2, r: float) -> void:
 	var line: float = maxf(1.7, r * 0.115)
