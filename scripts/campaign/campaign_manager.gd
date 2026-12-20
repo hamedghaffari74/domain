@@ -497,6 +497,17 @@ func get_reward(level_id: int, difficulty: int) -> Dictionary:
 			gems = level.reward_gems[d]
 	return {"coins": coins, "gems": gems}
 
+## Coins granted by the map rewarded-video button (Campaign and Crown Hunt
+## maps share this one value/placement). Scales with the furthest campaign
+## level reached, independent of difficulty; modest by design so it still fits
+## after stage rewards are rebalanced later.
+func get_map_ad_reward_coins() -> int:
+	if _reward_config == null:
+		return 0
+	var reached_id: int = get_highest_unlocked_level_id()
+	var index: int = maxi(get_level_index(reached_id), 0)
+	return _reward_config.map_ad_coins_for(index)
+
 ## The only place victories are recorded. Marks ONLY this level/difficulty as
 ## completed, awards its medal, grants its reward once, unlocks the next level
 ## and saves immediately. Returns what happened for the victory screen:

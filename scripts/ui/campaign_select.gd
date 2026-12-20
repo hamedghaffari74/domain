@@ -16,6 +16,7 @@ const ShopIcon := preload("res://scripts/ui/shop_icon.gd")
 const ShopPanel := preload("res://scripts/ui/shop_panel.gd")
 const OfflineRewardPopup := preload("res://scripts/settlement/offline_reward_popup.gd")
 const SettlementScene := preload("res://scenes/settlement/settlement.tscn")
+const MapAdButton := preload("res://scripts/ui/map_ad_button.gd")
 
 const SETTLEMENT_SCENE := "res://scenes/settlement/settlement.tscn"
 const BAR_HEIGHT := 76.0
@@ -47,7 +48,18 @@ var _toast: Label
 var _toast_tween: Tween
 ## TEMPORARY developer button (debug runs only): toggles unlock-all for testing.
 var _dev_button: Button
+var _coin_pill: Control
 var _shop: ShopPanel
+## Map rewarded-video button (shared by the Campaign and Crown Hunt maps).
+var _map_ad_button: MapAdButton
+var _map_ad_ready := false
+var _map_ad_loading := false
+var _map_ad_showing := false
+var _map_ad_waiting_reward := false
+var _map_ad_pending_show := false
+var _map_ad_attempt_seq := 0
+var _map_ad_generation := 0
+var _map_ad_reward_coins := 0
 var _transition: ColorRect
 ## All campaign-map widgets live under this container so they can be hidden
 ## while the village is open (no background redraw, instant return, no rebake).
@@ -90,6 +102,9 @@ func _ready() -> void:
 	CampaignManager.set_menu_crown_map(_map_crown)
 	_celebration = {} if _map_crown else CampaignManager.consume_celebration()
 	_apply_map_mode()
+	_update_map_ad_button()
+	_connect_map_ad_signals()
+	_prepare_map_ad()
 	_view.resized.connect(_layout)
 	_layout.call_deferred()
 	# Keep the transition cover up until the first visible map chunk is baked,
@@ -125,6 +140,7 @@ func _build() -> void:
 	_clouds.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_campaign_content.add_child(_clouds)
 	_build_top_bar()
+	_build_map_ad_button()
 	_toast = Label.new()
 	_toast.anchor_left = 0.0
 	_toast.anchor_right = 1.0
@@ -238,10 +254,26 @@ func _build_top_bar() -> void:
 	_shop_button.pressed.connect(_on_shop_pressed)
 	row.add_child(_shop_button)
 	_medals = _counter(row, GameIcon.Kind.MEDAL, 2)
-	_coins = _counter(row, GameIcon.Kind.COIN, 0)
+	_coins = _counter(row, GameIcon.Kind.COIN, 0, false, true)
 	_gems = _counter(row, GameIcon.Kind.GEM, 0)
 	_crown_count_label = _counter(row, GameIcon.Kind.CROWN, 0, true)
 	_update_top_bar()
+
+func _build_map_ad_button() -> void:
+	_map_ad_button = MapAdButton.new()
+	_map_ad_button.name = "MapAdButton"
+	_map_ad_button.anchor_left = 0.0
+	_map_ad_button.anchor_right = 0.0
+	_map_ad_button.anchor_top = 1.0
+	_map_ad_button.anchor_bottom = 1.0
+	_map_ad_button.offset_left = 18.0
+	_map_ad_button.offset_top = -78.0
+	_map_ad_button.offset_right = 18.0 + MapAdButton.DESIGN_SIZE.x
+	_map_ad_button.offset_bottom = -18.0
+	_map_ad_button.tooltip_text = "Watch a video ad to earn coins"
+	_map_ad_button.set_meta(&"ui_sound", &"select")
+	_map_ad_button.pressed.connect(_on_map_ad_pressed)
+	_campaign_content.add_child(_map_ad_button)
 
 func _attach_nav_icon(button: Button, kind: int) -> void:
 	var icon := NavIcon.new()
@@ -253,7 +285,7 @@ func _attach_nav_icon(button: Button, kind: int) -> void:
 	icon.offset_top = 4
 	icon.offset_bottom = -5
 
-func _counter(parent: Control, kind: int, tier: int, crown_pill: bool = false) -> Label:
+func _counter(parent: Control, kind: int, tier: int, crown_pill: bool = false, coin_pill: bool = false) -> Label:
 	var pill := PanelContainer.new()
 	var box := UiArt.panel_style(Color(0.36, 0.24, 0.14, 0.92), Color(0.25, 0.16, 0.08), 16, 2)
 	box.shadow_size = 0
@@ -267,6 +299,10 @@ func _counter(parent: Control, kind: int, tier: int, crown_pill: bool = false) -
 	if crown_pill:
 		_crown_pill = pill
 		pill.visible = false
+	elif coin_pill:
+		# The coin wallet stays visible on both maps because the map video ad
+		# rewards coins and updates this counter.
+		_coin_pill = pill
 	else:
 		_campaign_pills.append(pill)
 	var h := HBoxContainer.new()
@@ -401,6 +437,10 @@ func _input(event: InputEvent) -> void:
 		if _panel.is_open() or _shop.is_open():
 			return
 		var touch := event as InputEventScreenTouch
+		# Let the floating map ad button handle its own taps instead of
+		# treating them as map drag/click input.
+		if touch.pressed and _map_ad_button != null and _map_ad_button.visible and _map_ad_button.get_global_rect().has_point(touch.position):
+			return
 		if touch.pressed:
 			if touch.position.y > BAR_HEIGHT:
 				_handle_screen_touch(touch)
@@ -634,6 +674,7 @@ func _on_play_requested(level_id: int, difficulty: int) -> void:
 func _on_progression_changed() -> void:
 	_map.refresh()
 	_update_wallet()
+	_update_map_ad_button()
 
 func _on_wallet_changed(_c: int, _g: int) -> void:
 	_update_wallet()
@@ -686,6 +727,193 @@ func _on_shop_pressed() -> void:
 ## current-look colors update too.
 func _on_cosmetics_changed() -> void:
 	_map.refresh()
+
+# --- Map rewarded video (coins) -------------------------------------------
+
+func _connect_map_ad_signals() -> void:
+	_connect_map_ad_signal("initialization_completed", Callable(self, "_on_ads_initialization_completed"))
+	_connect_map_ad_signal("ad_loaded", Callable(self, "_on_map_ad_loaded"))
+	_connect_map_ad_signal("ad_load_failed", Callable(self, "_on_map_ad_load_failed"))
+	_connect_map_ad_signal("ad_opened", Callable(self, "_on_map_ad_opened"))
+	_connect_map_ad_signal("ad_closed", Callable(self, "_on_map_ad_closed"))
+	_connect_map_ad_signal("reward_earned", Callable(self, "_on_map_ad_reward_earned"))
+	_connect_map_ad_signal("ad_show_failed", Callable(self, "_on_map_ad_show_failed"))
+
+func _connect_map_ad_signal(signal_name: String, callable: Callable) -> void:
+	if not has_node("/root/RewardedAdsManager"):
+		return
+	if RewardedAdsManager.has_signal(signal_name) and not RewardedAdsManager.is_connected(signal_name, callable):
+		RewardedAdsManager.connect(signal_name, callable)
+
+func _disconnect_map_ad_signals() -> void:
+	if not has_node("/root/RewardedAdsManager"):
+		return
+	var pairs := [
+		["initialization_completed", "_on_ads_initialization_completed"],
+		["ad_loaded", "_on_map_ad_loaded"],
+		["ad_load_failed", "_on_map_ad_load_failed"],
+		["ad_opened", "_on_map_ad_opened"],
+		["ad_closed", "_on_map_ad_closed"],
+		["reward_earned", "_on_map_ad_reward_earned"],
+		["ad_show_failed", "_on_map_ad_show_failed"],
+	]
+	for pair in pairs:
+		var signal_name: String = pair[0]
+		var callable := Callable(self, pair[1])
+		if RewardedAdsManager.has_signal(signal_name) and RewardedAdsManager.is_connected(signal_name, callable):
+			RewardedAdsManager.disconnect(signal_name, callable)
+
+func _exit_tree() -> void:
+	_map_ad_generation += 1
+	_disconnect_map_ad_signals()
+
+func _update_map_ad_button() -> void:
+	if _map_ad_button == null:
+		return
+	_map_ad_reward_coins = CampaignManager.get_map_ad_reward_coins()
+	_map_ad_button.tooltip_text = "Watch a video ad to earn +%d coins" % _map_ad_reward_coins
+	if not has_node("/root/RewardedAdsManager"):
+		_map_ad_button.set_ad_state("Ad unavailable", _map_ad_reward_coins, true)
+		return
+	if _map_ad_showing or _map_ad_waiting_reward:
+		_map_ad_button.set_ad_state("Ad playing...", _map_ad_reward_coins, true)
+	elif _map_ad_loading:
+		_map_ad_button.set_ad_state("Loading ad...", _map_ad_reward_coins, true)
+	else:
+		_map_ad_button.set_ad_state("Watch Video", _map_ad_reward_coins, false)
+
+func _prepare_map_ad() -> void:
+	_start_map_ad_attempt(false)
+
+## Starts a fresh one-shot rewarded attempt for the map button and preloads.
+## The map placement is repeatable: each rewarded view starts a new attempt.
+func _start_map_ad_attempt(show_when_ready: bool = false) -> void:
+	_map_ad_generation += 1
+	_map_ad_attempt_seq += 1
+	_map_ad_ready = false
+	_map_ad_loading = false
+	_map_ad_showing = false
+	_map_ad_waiting_reward = false
+	_map_ad_pending_show = show_when_ready
+	if not has_node("/root/RewardedAdsManager"):
+		_update_map_ad_button()
+		return
+	RewardedAdsManager.begin_stage_attempt("map_coins-%d-%d" % [Time.get_ticks_msec(), _map_ad_attempt_seq])
+	_map_ad_loading = true
+	_update_map_ad_button()
+	RewardedAdsManager.load_rewarded_ad("map_coins")
+
+func _on_map_ad_pressed() -> void:
+	if _map_ad_loading or _map_ad_showing or _map_ad_waiting_reward:
+		return
+	if _map_ad_ready and has_node("/root/RewardedAdsManager") and RewardedAdsManager.is_ad_ready("map_coins"):
+		_show_map_ad()
+		return
+	if not has_node("/root/RewardedAdsManager"):
+		_show_toast("Ad unavailable. Please try again later.")
+		return
+	_start_map_ad_attempt(true)
+
+func _show_map_ad() -> void:
+	if not has_node("/root/RewardedAdsManager"):
+		return
+	if not RewardedAdsManager.is_ad_ready("map_coins"):
+		_map_ad_ready = false
+		_start_map_ad_attempt(true)
+		return
+	_map_ad_ready = false
+	_map_ad_loading = false
+	_map_ad_showing = true
+	_map_ad_pending_show = false
+	_update_map_ad_button()
+	RewardedAdsManager.show_rewarded_ad("map_coins")
+
+func _on_ads_initialization_completed(success: bool, message: String) -> void:
+	if success:
+		return
+	if not (_map_ad_loading or _map_ad_showing or _map_ad_waiting_reward):
+		return
+	_map_ad_loading = false
+	_map_ad_showing = false
+	_map_ad_ready = false
+	_map_ad_pending_show = false
+	_map_ad_waiting_reward = false
+	_update_map_ad_button()
+	_show_toast(_map_ad_error_text(message))
+
+func _on_map_ad_loaded(_placement: String) -> void:
+	_map_ad_loading = false
+	_map_ad_ready = true
+	if _map_ad_pending_show and not _map_ad_showing and not _map_ad_waiting_reward:
+		_map_ad_pending_show = false
+		_show_map_ad()
+	else:
+		_update_map_ad_button()
+
+func _on_map_ad_load_failed(_placement: String, message: String) -> void:
+	_map_ad_loading = false
+	_map_ad_ready = false
+	_map_ad_pending_show = false
+	_update_map_ad_button()
+	_show_toast(_map_ad_error_text(message))
+
+func _on_map_ad_opened(_placement: String) -> void:
+	_map_ad_loading = false
+	_map_ad_ready = false
+	_map_ad_showing = true
+	_map_ad_pending_show = false
+	_map_ad_waiting_reward = false
+	_update_map_ad_button()
+
+func _on_map_ad_closed(_placement: String) -> void:
+	if _map_ad_waiting_reward:
+		return
+	# Mediation reports completion right before onRewarded; wait briefly so a
+	# completed view is rewarded instead of showing the "watch full video" note.
+	_map_ad_loading = false
+	_map_ad_ready = false
+	_map_ad_showing = false
+	_map_ad_waiting_reward = true
+	_update_map_ad_button()
+	_resolve_map_ad_close_after_delay(_map_ad_generation)
+
+func _resolve_map_ad_close_after_delay(gen: int) -> void:
+	await get_tree().create_timer(0.8).timeout
+	if not is_inside_tree() or gen != _map_ad_generation or not _map_ad_waiting_reward:
+		return
+	_map_ad_waiting_reward = false
+	_map_ad_ready = false
+	_update_map_ad_button()
+	_show_toast("Watch the full video to earn coins.")
+
+func _on_map_ad_reward_earned(_placement: String) -> void:
+	if not _map_ad_showing and not _map_ad_waiting_reward:
+		return
+	var amount: int = maxi(_map_ad_reward_coins, CampaignManager.get_map_ad_reward_coins())
+	_map_ad_loading = false
+	_map_ad_showing = false
+	_map_ad_ready = false
+	_map_ad_waiting_reward = false
+	_map_ad_pending_show = false
+	if amount > 0:
+		CampaignManager.add_coins(amount)
+	AudioManager.play_ui(&"confirm")
+	_update_map_ad_button()
+	_show_toast("+%d coins from video ad!" % amount)
+
+func _on_map_ad_show_failed(_placement: String, message: String) -> void:
+	_map_ad_loading = false
+	_map_ad_showing = false
+	_map_ad_ready = false
+	_map_ad_pending_show = false
+	_map_ad_waiting_reward = false
+	_update_map_ad_button()
+	_show_toast(_map_ad_error_text(message))
+
+func _map_ad_error_text(message: String) -> String:
+	if OS.is_debug_build() and not message.is_empty():
+		return "Ad error: %s" % message
+	return "Ad unavailable. Please try again later."
 
 # --- Settlement ------------------------------------------------------------
 

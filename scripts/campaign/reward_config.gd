@@ -14,10 +14,19 @@ extends Resource
 @export var coins_per_level: PackedInt32Array = PackedInt32Array([20, 40, 70])
 ## Gems (secondary reward) per difficulty.
 @export var gems: PackedInt32Array = PackedInt32Array([0, 1, 3])
+## Campaign/Crown map rewarded-video coin reward: base coins for the first
+## reached level plus this many extra coins for every later level reached.
+## Kept deliberately modest; tune here without touching UI code.
+@export var map_ad_base_coins: int = 30
+@export var map_ad_coins_per_level: int = 4
 
 func coins_for(level_index: int, difficulty: int) -> int:
 	var d := clampi(difficulty, 0, 2)
 	return _at(base_coins, d) + _at(coins_per_level, d) * maxi(level_index, 0)
+
+## Coin reward for the map video ad at a given reached campaign level index.
+func map_ad_coins_for(level_index: int) -> int:
+	return maxi(0, map_ad_base_coins + map_ad_coins_per_level * maxi(level_index, 0))
 
 func gems_for(difficulty: int) -> int:
 	return _at(gems, clampi(difficulty, 0, 2))
