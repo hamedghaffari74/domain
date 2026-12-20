@@ -19,8 +19,12 @@ const SettlementScene := preload("res://scenes/settlement/settlement.tscn")
 const MapAdButton := preload("res://scripts/ui/map_ad_button.gd")
 const RoyalBuildingsPanel := preload("res://scripts/ui/royal_buildings_panel.gd")
 const RoyalBuildingsIcon := preload("res://scripts/ui/royal_buildings_icon.gd")
+const LoadingScreen := preload("res://scripts/ui/loading_screen.gd")
 
 const SETTLEMENT_SCENE := "res://scenes/settlement/settlement.tscn"
+const LEVEL_SCENE_PATH := "res://scenes/levels/level.tscn"
+## Minimum time the loading page stays visible so it never flashes abruptly.
+const LEVEL_LOAD_MIN_TIME := 0.55
 const BAR_HEIGHT := 76.0
 const DRAG_THRESHOLD := 12.0
 ## Fraction of scroll velocity kept after one second of coasting.
@@ -64,6 +68,14 @@ var _map_ad_pending_show := false
 var _map_ad_attempt_seq := 0
 var _map_ad_generation := 0
 var _map_ad_reward_coins := 0
+var _loading_screen: LoadingScreen
+var _loading_active := false
+var _loading_force_sync := false
+var _loading_elapsed := 0.0
+var _loading_level_id := 1
+var _loading_difficulty := 1
+var _loading_crown := false
+var _loading_progress: Array = []
 var _transition: ColorRect
 ## All campaign-map widgets live under this container so they can be hidden
 ## while the village is open (no background redraw, instant return, no rebake).
@@ -173,6 +185,10 @@ func _build() -> void:
 	_transition.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_transition.modulate.a = 0.0
 	_campaign_content.add_child(_transition)
+	# Full-screen loading page shown when Play starts loading the level scene.
+	_loading_screen = LoadingScreen.new()
+	_loading_screen.name = "LoadingScreen"
+	_campaign_content.add_child(_loading_screen)
 
 func _build_top_bar() -> void:
 	var bar := PanelContainer.new()
@@ -422,6 +438,9 @@ func _apply_scroll() -> void:
 	_clouds.scroll = _scroll
 
 func _process(delta: float) -> void:
+	if _loading_active:
+		_update_level_loading(delta)
+		return
 	if not _laid_out:
 		return
 	if _auto:
@@ -454,6 +473,8 @@ func _wheel(amount: float) -> void:
 ## always delivered as emulated mouse motion to a plain Control's gui_input).
 ## Handle map panning/clicking for touches that begin below the top bar.
 func _input(event: InputEvent) -> void:
+	if _loading_active:
+		return
 	if _settlement != null and _settlement.visible:
 		return
 	if event is InputEventScreenTouch:
@@ -481,7 +502,7 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 
 func _on_view_input(event: InputEvent) -> void:
-	if _is_overlay_open():
+	if _loading_active or _is_overlay_open():
 		return
 	if OS.get_name() == "Android":
 		# Touch is handled in _input(); ignore emulated mouse press/motion from
@@ -617,6 +638,8 @@ func _click(view_pos: Vector2) -> void:
 	_set_overlay_pause()
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _loading_active:
+		return
 	if _settlement != null and _settlement.visible:
 		return
 	if event.is_action_pressed("ui_cancel"):
@@ -692,12 +715,77 @@ func _begin_reveal() -> void:
 	_transition_tween.tween_property(_transition, "modulate:a", 0.0, 0.32).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 
 func _on_play_requested(level_id: int, difficulty: int) -> void:
+	if _loading_active:
+		return
 	if _map_crown:
-		CampaignManager.start_crown_level(level_id, difficulty)
+		if CampaignManager.get_crown_level(level_id) == null:
+			return
+		_begin_level_loading(level_id, difficulty, true)
 		return
 	if not CampaignManager.is_difficulty_unlocked(level_id, difficulty):
 		return # Locked levels / difficulties must never start.
-	CampaignManager.start_level(level_id, difficulty)
+	_begin_level_loading(level_id, difficulty, false)
+
+## Shows the full-screen loading page first, loads the level scene in a
+## background thread, then switches scenes so Play never looks frozen.
+func _begin_level_loading(level_id: int, difficulty: int, crown: bool) -> void:
+	_loading_active = true
+	_loading_force_sync = false
+	_loading_elapsed = 0.0
+	_loading_level_id = level_id
+	_loading_difficulty = difficulty
+	_loading_crown = crown
+	_loading_progress = []
+	var level_title := ""
+	var tag := ""
+	if crown:
+		var crown_level = CampaignManager.get_crown_level(level_id)
+		level_title = crown_level.get_title() if crown_level != null else "Crown %d" % level_id
+		tag = "CROWN %d" % level_id
+	else:
+		var level = CampaignManager.get_level(level_id)
+		level_title = level.get_title() if level != null else "Level %d" % level_id
+		tag = "LEVEL %d" % level_id
+	_loading_screen.begin_loading(level_title, "%s  •  %s" % [tag, Difficulty.label_for(difficulty)])
+	AudioManager.play_ui(&"open")
+	var err: int = ResourceLoader.load_threaded_request(LEVEL_SCENE_PATH, "PackedScene")
+	if err != OK:
+		# Fall back to the regular synchronous loader; the page still appears.
+		_loading_force_sync = true
+
+func _update_level_loading(delta: float) -> void:
+	_loading_elapsed += delta
+	if _loading_force_sync:
+		_loading_screen.set_progress(clampf(_loading_elapsed / LEVEL_LOAD_MIN_TIME, 0.0, 1.0))
+		if _loading_elapsed >= LEVEL_LOAD_MIN_TIME:
+			_commit_level_loading(null)
+		return
+	var status: int = ResourceLoader.load_threaded_get_status(LEVEL_SCENE_PATH, _loading_progress)
+	var progress: float = 0.0
+	if not _loading_progress.is_empty():
+		progress = float(_loading_progress[0])
+	_loading_screen.set_progress(clampf(progress, 0.0, 1.0))
+	if status == ResourceLoader.THREAD_LOAD_LOADED:
+		if _loading_elapsed >= LEVEL_LOAD_MIN_TIME:
+			var packed = ResourceLoader.load_threaded_get(LEVEL_SCENE_PATH)
+			_commit_level_loading(packed as PackedScene if packed is PackedScene else null)
+	elif status == ResourceLoader.THREAD_LOAD_FAILED or status == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE:
+		if _loading_elapsed >= LEVEL_LOAD_MIN_TIME:
+			_commit_level_loading(null)
+
+func _commit_level_loading(packed: PackedScene) -> void:
+	if not _loading_active:
+		return
+	_loading_active = false
+	var started: bool
+	if _loading_crown:
+		started = CampaignManager.start_crown_level(_loading_level_id, _loading_difficulty, packed)
+	else:
+		started = CampaignManager.start_level(_loading_level_id, _loading_difficulty, packed)
+	if not started:
+		_loading_force_sync = false
+		_loading_screen.finish_loading()
+		_show_toast("Could not start this level.")
 
 func _on_progression_changed() -> void:
 	_map.refresh()

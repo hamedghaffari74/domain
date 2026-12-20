@@ -9,11 +9,11 @@ extends Resource
 ## ask CampaignManager.get_reward(level_id, difficulty).
 
 ## Coins for winning the first level on each difficulty.
-@export var base_coins: PackedInt32Array = PackedInt32Array([100, 200, 350])
+@export var base_coins: PackedInt32Array = PackedInt32Array([50, 100, 175])
 ## Extra coins per campaign step after the first level, per difficulty.
-@export var coins_per_level: PackedInt32Array = PackedInt32Array([20, 40, 70])
-## Gems (secondary reward) per difficulty.
-@export var gems: PackedInt32Array = PackedInt32Array([0, 1, 3])
+@export var coins_per_level: PackedInt32Array = PackedInt32Array([10, 20, 35])
+## Gems (secondary reward) per difficulty (halved from [0, 1, 3]).
+@export var gems: PackedInt32Array = PackedInt32Array([0, 0, 1])
 ## Campaign/Crown map rewarded-video coin reward: minimum base coins plus a
 ## per-difficulty bonus for every stage already cleared, indexed by
 ## Difficulty.Level (Easy +20, Normal +30, Hard +40). Tune here without

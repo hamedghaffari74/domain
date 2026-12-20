@@ -322,7 +322,7 @@ func set_focus_level_id(id: int) -> void:
 ## Opens a level through the shared level scene with the chosen difficulty
 ## and remembers which level is being played, so the level controller (and
 ## Retry) load the right layout and difficulty.
-func start_level(id: int, difficulty: int = -1) -> bool:
+func start_level(id: int, difficulty: int = -1, preloaded_scene: PackedScene = null) -> bool:
 	var level := get_level(id)
 	if level == null or not level.is_playable():
 		return false
@@ -337,13 +337,16 @@ func start_level(id: int, difficulty: int = -1) -> bool:
 	_crown_mode = false
 	_current_crown_id = -1
 	_menu_crown_map = false
-	get_tree().change_scene_to_file(level.scene_path)
+	if preloaded_scene != null:
+		get_tree().change_scene_to_packed(preloaded_scene)
+	else:
+		get_tree().change_scene_to_file(level.scene_path)
 	return true
 
 ## Opens a Crown Hunt challenge through the same level scene. Crown Hunt has
 ## its own level list and completion tracking, so normal campaign saves,
 ## unlocks, medals and rewards are never affected.
-func start_crown_level(id: int, difficulty: int = -1) -> bool:
+func start_crown_level(id: int, difficulty: int = -1, preloaded_scene: PackedScene = null) -> bool:
 	var level := get_crown_level(id)
 	if level == null or not level.is_playable():
 		return false
@@ -354,7 +357,10 @@ func start_crown_level(id: int, difficulty: int = -1) -> bool:
 	_current_crown_id = id
 	_open_crown_panel_once = false
 	_menu_crown_map = true
-	get_tree().change_scene_to_file(level.scene_path)
+	if preloaded_scene != null:
+		get_tree().change_scene_to_packed(preloaded_scene)
+	else:
+		get_tree().change_scene_to_file(level.scene_path)
 	return true
 
 func is_crown_mode() -> bool:
