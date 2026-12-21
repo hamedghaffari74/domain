@@ -8,7 +8,7 @@
 [sub_resource type="Resource" id="Resource_ans3g"]
 script = ExtResource("2_ans3g")
 owner_type = 1
-position = Vector2(0, 16.8)
+position = Vector2(-5, 18.2)
 soldiers = 15
 role = 4
 
@@ -16,358 +16,307 @@ role = 4
 script = ExtResource("2_ans3g")
 id = 2
 owner_type = 1
-position = Vector2(-8.4, 14.4)
+position = Vector2(5, 17.8)
 soldiers = 12
 
 [sub_resource type="Resource" id="Resource_eyxt5"]
 script = ExtResource("2_ans3g")
 id = 3
-owner_type = 1
-position = Vector2(8.4, 14.4)
+owner_type = 2
+position = Vector2(5, -18.2)
 soldiers = 12
+role = 3
+layer_index = 5
 
 [sub_resource type="Resource" id="Resource_piohl"]
 script = ExtResource("2_ans3g")
 id = 4
 owner_type = 2
-position = Vector2(-8.64, -15.72)
+position = Vector2(-5, -17.8)
 soldiers = 12
-role = 3
 layer_index = 5
 
 [sub_resource type="Resource" id="Resource_cxqqt"]
 script = ExtResource("2_ans3g")
 id = 5
-owner_type = 2
-position = Vector2(-2.4, -17.64)
-soldiers = 12
-layer_index = 5
+position = Vector2(-7, 13.5)
+soldiers = 30
+role = 1
+layer_index = 1
+capacity = 40
 
 [sub_resource type="Resource" id="Resource_ybytt"]
 script = ExtResource("2_ans3g")
 id = 6
-owner_type = 2
-position = Vector2(-12, -13.32)
-soldiers = 12
-layer_index = 5
+position = Vector2(-13, 15.15)
+soldiers = 16
+role = 2
+layer_index = 1
+capacity = 26
 
 [sub_resource type="Resource" id="Resource_0lfu8"]
 script = ExtResource("2_ans3g")
 id = 7
-owner_type = 3
-position = Vector2(8.64, -15.72)
-soldiers = 12
-role = 9
-layer_index = 5
+position = Vector2(13, 15.15)
+soldiers = 16
+role = 2
+layer_index = 1
+capacity = 26
 
 [sub_resource type="Resource" id="Resource_fs5yc"]
 script = ExtResource("2_ans3g")
 id = 8
-owner_type = 3
-position = Vector2(2.4, -17.64)
-soldiers = 12
-layer_index = 5
+position = Vector2(-19, 11.85)
+soldiers = 16
+role = 2
+layer_index = 1
+capacity = 26
 
 [sub_resource type="Resource" id="Resource_7sbcg"]
 script = ExtResource("2_ans3g")
 id = 9
-owner_type = 3
-position = Vector2(12, -13.32)
-soldiers = 12
-layer_index = 5
+position = Vector2(19, 11.85)
+soldiers = 16
+role = 2
+layer_index = 1
+capacity = 26
 
 [sub_resource type="Resource" id="Resource_hfogy"]
 script = ExtResource("2_ans3g")
 id = 10
-position = Vector2(7, 10.5)
-soldiers = 28
+position = Vector2(7, 4.5)
+soldiers = 37
 role = 1
-layer_index = 1
-capacity = 38
+layer_index = 2
+capacity = 47
 
 [sub_resource type="Resource" id="Resource_ctvcy"]
 script = ExtResource("2_ans3g")
 id = 11
-position = Vector2(-6, 3.4)
-soldiers = 34
-role = 1
+position = Vector2(-25, 6.15)
+soldiers = 19
+role = 2
 layer_index = 2
-capacity = 44
+capacity = 29
 
 [sub_resource type="Resource" id="Resource_nmw8d"]
 script = ExtResource("2_ans3g")
 id = 12
-position = Vector2(5, -2.8)
-soldiers = 40
-role = 1
-layer_index = 3
-capacity = 50
+position = Vector2(25, 6.15)
+soldiers = 19
+role = 2
+layer_index = 2
+capacity = 29
 
 [sub_resource type="Resource" id="Resource_885p5"]
 script = ExtResource("2_ans3g")
 id = 13
-position = Vector2(-7, -9)
-soldiers = 46
-role = 1
-layer_index = 4
-capacity = 56
+position = Vector2(-13, 2.85)
+soldiers = 19
+role = 2
+layer_index = 2
+capacity = 29
 
 [sub_resource type="Resource" id="Resource_s7iub"]
 script = ExtResource("2_ans3g")
 id = 14
-position = Vector2(-15.1, 13.3)
-soldiers = 20
-role = 8
-capacity = 30
+position = Vector2(13, 2.85)
+soldiers = 19
+role = 2
+layer_index = 2
+capacity = 29
 
 [sub_resource type="Resource" id="Resource_lxx8s"]
 script = ExtResource("2_ans3g")
 id = 15
-position = Vector2(-17.491999, -11.8)
-soldiers = 20
-role = 8
-capacity = 30
+position = Vector2(-7, -4.5)
+soldiers = 43
+role = 1
+layer_index = 3
+capacity = 53
 
 [sub_resource type="Resource" id="Resource_eqdnt"]
 script = ExtResource("2_ans3g")
 id = 16
-position = Vector2(17.491999, -11.8)
-soldiers = 20
-role = 8
-capacity = 30
+position = Vector2(-19, -2.85)
+soldiers = 21
+role = 2
+layer_index = 3
+capacity = 31
 
 [sub_resource type="Resource" id="Resource_bgfop"]
 script = ExtResource("2_ans3g")
 id = 17
-position = Vector2(-4.5, 12.5)
-soldiers = 14
+position = Vector2(19, -2.85)
+soldiers = 21
 role = 2
-layer_index = 1
-capacity = 24
+layer_index = 3
+capacity = 31
 
 [sub_resource type="Resource" id="Resource_aomqk"]
 script = ExtResource("2_ans3g")
 id = 18
-position = Vector2(12.2, 12.5)
-soldiers = 14
+position = Vector2(-25, -6.15)
+soldiers = 21
 role = 2
-layer_index = 1
-capacity = 24
+layer_index = 3
+capacity = 31
 
 [sub_resource type="Resource" id="Resource_ufum6"]
 script = ExtResource("2_ans3g")
 id = 19
-position = Vector2(-15.7, 8.5)
-soldiers = 14
+position = Vector2(25, -6.15)
+soldiers = 21
 role = 2
-layer_index = 1
-capacity = 24
+layer_index = 3
+capacity = 31
 
 [sub_resource type="Resource" id="Resource_gtr34"]
 script = ExtResource("2_ans3g")
 id = 20
-position = Vector2(15.7, 8.5)
-soldiers = 14
-role = 2
-layer_index = 1
-capacity = 24
+position = Vector2(7, -13.5)
+soldiers = 50
+role = 1
+layer_index = 4
+capacity = 60
 
 [sub_resource type="Resource" id="Resource_65s5j"]
 script = ExtResource("2_ans3g")
 id = 21
-position = Vector2(-12.55, 5.4)
-soldiers = 18
+position = Vector2(-13, -11.85)
+soldiers = 24
 role = 2
-layer_index = 2
-capacity = 28
+layer_index = 4
+capacity = 34
 
 [sub_resource type="Resource" id="Resource_nkmhm"]
 script = ExtResource("2_ans3g")
 id = 22
-position = Vector2(12.55, 5.4)
-soldiers = 18
+position = Vector2(13, -11.85)
+soldiers = 24
 role = 2
-layer_index = 2
-capacity = 28
+layer_index = 4
+capacity = 34
 
 [sub_resource type="Resource" id="Resource_phuo4"]
 script = ExtResource("2_ans3g")
 id = 23
-position = Vector2(-17.45, 1.4)
-soldiers = 18
+position = Vector2(-19, -15.15)
+soldiers = 24
 role = 2
-layer_index = 2
-capacity = 28
+layer_index = 4
+capacity = 34
 
 [sub_resource type="Resource" id="Resource_n4eon"]
 script = ExtResource("2_ans3g")
 id = 24
-position = Vector2(17.45, 1.4)
-soldiers = 18
+position = Vector2(19, -15.15)
+soldiers = 24
 role = 2
-layer_index = 2
-capacity = 28
+layer_index = 4
+capacity = 34
 
 [sub_resource type="Resource" id="Resource_3jf6n"]
 script = ExtResource("2_ans3g")
 id = 25
-position = Vector2(-13.25, -0.8)
-soldiers = 22
-role = 2
-layer_index = 3
-capacity = 32
+position = Vector2(-8, 9)
+soldiers = 33
+role = 5
+capacity = 43
 
 [sub_resource type="Resource" id="Resource_hubqr"]
 script = ExtResource("2_ans3g")
 id = 26
-position = Vector2(13.25, -0.8)
-soldiers = 22
-role = 2
-layer_index = 3
-capacity = 32
+position = Vector2(8, 0)
+soldiers = 40
+role = 6
+capacity = 50
 
 [sub_resource type="Resource" id="Resource_nd7us"]
 script = ExtResource("2_ans3g")
 id = 27
-position = Vector2(-17.45, -4.8)
-soldiers = 22
-role = 2
-layer_index = 3
-capacity = 32
-
-[sub_resource type="Resource" id="Resource_7lwvh"]
-script = ExtResource("2_ans3g")
-id = 28
-position = Vector2(17.45, -4.8)
-soldiers = 22
-role = 2
-layer_index = 3
-capacity = 32
-
-[sub_resource type="Resource" id="Resource_belvq"]
-script = ExtResource("2_ans3g")
-id = 29
-position = Vector2(-12.55, -7)
-soldiers = 26
-role = 2
-layer_index = 4
-capacity = 36
-
-[sub_resource type="Resource" id="Resource_4e2vr"]
-script = ExtResource("2_ans3g")
-id = 30
-position = Vector2(12.55, -7)
-soldiers = 26
-role = 2
-layer_index = 4
-capacity = 36
-
-[sub_resource type="Resource" id="Resource_lxkkc"]
-script = ExtResource("2_ans3g")
-id = 31
-position = Vector2(-3.1, -11)
-soldiers = 26
-role = 2
-layer_index = 4
-capacity = 36
-
-[sub_resource type="Resource" id="Resource_huv61"]
-script = ExtResource("2_ans3g")
-id = 32
-position = Vector2(8.35, -11)
-soldiers = 26
-role = 2
-layer_index = 4
-capacity = 36
-
-[sub_resource type="Resource" id="Resource_sp5sk"]
-script = ExtResource("2_ans3g")
-id = 33
-position = Vector2(-8.6, 7.6)
-soldiers = 32
-role = 5
-capacity = 42
-
-[sub_resource type="Resource" id="Resource_txino"]
-script = ExtResource("2_ans3g")
-id = 34
-position = Vector2(9, 0.7)
-soldiers = 38
-role = 6
-capacity = 48
-
-[sub_resource type="Resource" id="Resource_y6ncq"]
-script = ExtResource("2_ans3g")
-id = 35
-position = Vector2(-4.3, -5.4)
-soldiers = 44
+position = Vector2(8, -9)
+soldiers = 47
 role = 7
-capacity = 54
+capacity = 57
 
 [sub_resource type="Resource" id="Resource_i5eep"]
-script = ExtResource("3_mitto")
-start = Vector2(-20.681242, 10.5)
-end = Vector2(4.75, 10.5)
-layer_index = 1
+script = ExtResource("2_ans3g")
+id = 28
+position = Vector2(-9, 19.7)
+soldiers = 20
+role = 8
+capacity = 30
 
 [sub_resource type="Resource" id="Resource_hw6w3"]
+script = ExtResource("2_ans3g")
+id = 29
+position = Vector2(1, -16.8)
+soldiers = 20
+role = 8
+capacity = 30
+
+[sub_resource type="Resource" id="Resource_7lwvh"]
 script = ExtResource("3_mitto")
-start = Vector2(9.25, 10.5)
-end = Vector2(20.681242, 10.5)
+start = Vector2(-32, 13.5)
+end = Vector2(-9.35, 13.5)
 layer_index = 1
 
-[sub_resource type="Resource" id="Resource_5lj84"]
+[sub_resource type="Resource" id="Resource_belvq"]
 script = ExtResource("3_mitto")
-start = Vector2(-22.857946, 3.4)
-end = Vector2(-8.25, 3.4)
+start = Vector2(-4.65, 13.5)
+end = Vector2(32, 13.5)
+layer_index = 1
+
+[sub_resource type="Resource" id="Resource_4e2vr"]
+script = ExtResource("3_mitto")
+start = Vector2(-32, 4.5)
+end = Vector2(4.65, 4.5)
 layer_index = 2
 
-[sub_resource type="Resource" id="Resource_3gwyo"]
+[sub_resource type="Resource" id="Resource_lxkkc"]
 script = ExtResource("3_mitto")
-start = Vector2(-3.75, 3.4)
-end = Vector2(22.857946, 3.4)
+start = Vector2(9.35, 4.5)
+end = Vector2(32, 4.5)
 layer_index = 2
 
-[sub_resource type="Resource" id="Resource_5hsuo"]
+[sub_resource type="Resource" id="Resource_huv61"]
 script = ExtResource("3_mitto")
-start = Vector2(-22.936108, -2.8)
-end = Vector2(2.75, -2.8)
+start = Vector2(-32, -4.5)
+end = Vector2(-9.35, -4.5)
 layer_index = 3
 
-[sub_resource type="Resource" id="Resource_mvwhw"]
+[sub_resource type="Resource" id="Resource_sp5sk"]
 script = ExtResource("3_mitto")
-start = Vector2(7.25, -2.8)
-end = Vector2(22.936108, -2.8)
+start = Vector2(-4.65, -4.5)
+end = Vector2(32, -4.5)
 layer_index = 3
 
-[sub_resource type="Resource" id="Resource_vymxh"]
+[sub_resource type="Resource" id="Resource_txino"]
 script = ExtResource("3_mitto")
-start = Vector2(-21.348595, -9)
-end = Vector2(-9.25, -9)
+start = Vector2(-32, -13.5)
+end = Vector2(4.65, -13.5)
 layer_index = 4
 
-[sub_resource type="Resource" id="Resource_xx4a0"]
+[sub_resource type="Resource" id="Resource_y6ncq"]
 script = ExtResource("3_mitto")
-start = Vector2(-4.75, -9)
-end = Vector2(21.348595, -9)
+start = Vector2(9.35, -13.5)
+end = Vector2(32, -13.5)
 layer_index = 4
 
 [resource]
 script = ExtResource("1_84m5a")
-map_size = Vector2(48, 48)
-map_shape = 1
-map_camera_zoom = 1.0
-layout_version = 2
-towers = [SubResource("Resource_ans3g"), SubResource("Resource_mitto"), SubResource("Resource_eyxt5"), SubResource("Resource_piohl"), SubResource("Resource_cxqqt"), SubResource("Resource_ybytt"), SubResource("Resource_0lfu8"), SubResource("Resource_fs5yc"), SubResource("Resource_7sbcg"), SubResource("Resource_hfogy"), SubResource("Resource_ctvcy"), SubResource("Resource_nmw8d"), SubResource("Resource_885p5"), SubResource("Resource_s7iub"), SubResource("Resource_lxx8s"), SubResource("Resource_eqdnt"), SubResource("Resource_bgfop"), SubResource("Resource_aomqk"), SubResource("Resource_ufum6"), SubResource("Resource_gtr34"), SubResource("Resource_65s5j"), SubResource("Resource_nkmhm"), SubResource("Resource_phuo4"), SubResource("Resource_n4eon"), SubResource("Resource_3jf6n"), SubResource("Resource_hubqr"), SubResource("Resource_nd7us"), SubResource("Resource_7lwvh"), SubResource("Resource_belvq"), SubResource("Resource_4e2vr"), SubResource("Resource_lxkkc"), SubResource("Resource_huv61"), SubResource("Resource_sp5sk"), SubResource("Resource_txino"), SubResource("Resource_y6ncq")]
-walls = [SubResource("Resource_i5eep"), SubResource("Resource_hw6w3"), SubResource("Resource_5lj84"), SubResource("Resource_3gwyo"), SubResource("Resource_5hsuo"), SubResource("Resource_mvwhw"), SubResource("Resource_vymxh"), SubResource("Resource_xx4a0")]
+map_size = Vector2(60, 44)
+towers = [SubResource("Resource_ans3g"), SubResource("Resource_mitto"), SubResource("Resource_eyxt5"), SubResource("Resource_piohl"), SubResource("Resource_cxqqt"), SubResource("Resource_ybytt"), SubResource("Resource_0lfu8"), SubResource("Resource_fs5yc"), SubResource("Resource_7sbcg"), SubResource("Resource_hfogy"), SubResource("Resource_ctvcy"), SubResource("Resource_nmw8d"), SubResource("Resource_885p5"), SubResource("Resource_s7iub"), SubResource("Resource_lxx8s"), SubResource("Resource_eqdnt"), SubResource("Resource_bgfop"), SubResource("Resource_aomqk"), SubResource("Resource_ufum6"), SubResource("Resource_gtr34"), SubResource("Resource_65s5j"), SubResource("Resource_nkmhm"), SubResource("Resource_phuo4"), SubResource("Resource_n4eon"), SubResource("Resource_3jf6n"), SubResource("Resource_hubqr"), SubResource("Resource_nd7us"), SubResource("Resource_i5eep"), SubResource("Resource_hw6w3")]
+walls = [SubResource("Resource_7lwvh"), SubResource("Resource_belvq"), SubResource("Resource_4e2vr"), SubResource("Resource_lxkkc"), SubResource("Resource_huv61"), SubResource("Resource_sp5sk"), SubResource("Resource_txino"), SubResource("Resource_y6ncq")]
 objective = 2
-citadel_tower_id = 4
+citadel_tower_id = 3
 camp_tower_id = 1
-siege_layer_names = PackedStringArray("Copper Ring", "Silver Ring", "Gold Ring", "Crown Ring")
+siege_layer_names = PackedStringArray("Outer Wall", "Second Wall", "Third Wall", "Inner Wall")
 config = ExtResource("1_ans3g")
-display_name = "The Gilded Ring"
-description = "Three crowns clash on a round island. Claim Gold Mines, break the rings and hold the rival Citadel while both warlords fight you and each other."
+display_name = "Outer Rampart"
+description = "Four walls guard the Citadel. Capture flank towers and relics to boost your army, and claim Gold Mines to earn battle gold for tower upgrades."
 scenery_seed = 20261238
-scenery_count = 56
+scenery_count = 47
 reward_coins = PackedInt32Array()
 reward_gems = PackedInt32Array()

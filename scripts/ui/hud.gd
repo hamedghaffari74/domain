@@ -37,6 +37,7 @@ const ZoomButton := preload("res://scripts/ui/zoom_button.gd")
 @onready var _crown_time_label: Label = $CrownCard/VBox/HeaderRow/CrownTimeLabel
 @onready var _crown_progress: ProgressBar = $CrownCard/VBox/CrownProgress
 @onready var _ironwall_card: PanelContainer = $IronwallCard
+@onready var _ironwall_title_label: Label = $IronwallCard/VBox/HeaderRow/IronwallTitle
 @onready var _ironwall_time_label: Label = $IronwallCard/VBox/HeaderRow/IronwallTimeLabel
 @onready var _ironwall_gold_label: Label = $IronwallCard/VBox/HeaderRow/IronwallGold
 @onready var _ironwall_layer_row: HBoxContainer = $IronwallCard/VBox/LayerRow
@@ -163,9 +164,12 @@ func set_ironwall_gold(gold: float, rate: float) -> void:
 		_ironwall_gold_label.text = "Gold %.1f (+%.1f/s)" % [maxf(0.0, gold), maxf(0.0, rate)]
 
 ## Ironwall Siege: reveal the wall-layer tracker card and build one chip per
-## wall layer (from the player side to the enemy Citadel).
-func show_ironwall_siege(layer_names: Array, hold_seconds: float) -> void:
+## wall layer (from the player side to the enemy Citadel). `three_way` adds the
+## 3-WAY badge label for the ENEMY + ENEMY2 circular/triangular stages.
+func show_ironwall_siege(layer_names: Array, hold_seconds: float, three_way: bool = false) -> void:
 	_ironwall_card.visible = true
+	if _ironwall_title_label != null:
+		_ironwall_title_label.text = "3-WAY IRONWALL" if three_way else "IRONWALL SIEGE"
 	_ironwall_chips.clear()
 	_ironwall_layer_cache = []
 	for child in _ironwall_layer_row.get_children():

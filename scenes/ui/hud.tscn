@@ -250,7 +250,7 @@ theme_override_constants/separation = 6
 
 [node name="IronwallTitle" type="Label" parent="IronwallCard/VBox/HeaderRow"]
 theme_type_variation = &"HudCaption"
-text = "3-WAY IRONWALL"
+text = "IRONWALL SIEGE"
 
 [node name="IronwallStatus" type="Label" parent="IronwallCard/VBox/HeaderRow"]
 size_flags_horizontal = 3

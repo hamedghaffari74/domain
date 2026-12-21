@@ -42,9 +42,10 @@ const CROWN_EXTRA_KEY := "crown_hunt"
 ## Ironwall Siege layouts/lives in their own section and save namespace.
 const IRONWALL_LAYOUT_PATTERN := "res://resources/levels/ironwall_%02d.tres"
 const IRONWALL_EXTRA_KEY := "ironwall_siege"
-## The three-way circle/triangle Ironwall layout family. Ability purchases are
-## keyed by this version so upgrades from the old rectangular layouts do not
-## attach to different towers in the new maps.
+## The three-way circle/triangle Ironwall stages start at this stage id.
+## Ability purchases for stages 1..5 keep their original save keys so old
+## rectangular-stage upgrades still load; new stages use versioned keys.
+const IRONWALL_THREE_WAY_FIRST_ID := 6
 const IRONWALL_LAYOUT_VERSION := 2
 ## Placeholder entries ("coming soon") fill the list up to this count.
 const MIN_LISTED_LEVELS := 5
@@ -966,7 +967,9 @@ func record_ironwall_victory(level_id: int, difficulty: int) -> Dictionary:
 # --- Ironwall Siege: per-tower abilities (bought/upgraded with coins) -----
 
 func _ironwall_ability_key(level_id: int, tower_id: int) -> String:
-	return "v%d:%d:%d" % [IRONWALL_LAYOUT_VERSION, level_id, tower_id]
+	if level_id >= IRONWALL_THREE_WAY_FIRST_ID:
+		return "v%d:%d:%d" % [IRONWALL_LAYOUT_VERSION, level_id, tower_id]
+	return "%d:%d" % [level_id, tower_id]
 
 ## Levels of all tower abilities for one stage/tower: {"volley": 0..5,
 ## "reinforce": 0..5, "capacity": 0..5}. Persisted across runs and resumes.

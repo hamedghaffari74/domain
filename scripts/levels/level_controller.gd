@@ -1946,7 +1946,7 @@ func _setup_ironwall_siege() -> void:
 				layer_name = str(names_arr[i - 1])
 		_ironwall_layer_names.append(layer_name)
 	# HUD objective card + markers.
-	_hud.show_ironwall_siege(_ironwall_layer_names, _citadel_hold_seconds)
+	_hud.show_ironwall_siege(_ironwall_layer_names, _citadel_hold_seconds, _multi_enemy)
 	_hud.show_ironwall_royal_bar()
 	_update_ironwall_royal_bar()
 	for tower_id in _tower_views:

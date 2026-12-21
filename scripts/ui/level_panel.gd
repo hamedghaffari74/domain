@@ -174,7 +174,7 @@ func open(level: LevelData, crown_mode: bool = false, ironwall_mode: bool = fals
 		if _crown_mode:
 			desc_text = "Capture and hold the Crown Tower."
 		elif _ironwall_mode:
-			desc_text = "Break through the walls, capture the Citadel and hold it while two rival warlords fight you and each other."
+			desc_text = "Break through the walls, capture the Citadel and hold it."
 		else:
 			desc_text = "Capture every tower to win."
 	if _crown_mode:
