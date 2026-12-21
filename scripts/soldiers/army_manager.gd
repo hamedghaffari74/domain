@@ -1,20 +1,17 @@
 extends Node
 ## Spawns and moves the individual soldier units for every dispatch order.
 ## Soldiers leave the source tower one by one (spawn_interval), walk to the
-## destination with smooth movement, and report arrival back to
-## TowerManager, which owns all combat resolution. Nodes are pooled and
-## reused so long fights do not churn scene nodes.
+## destination with smooth movement, and resolve arrival through TowerManager,
+## which owns all combat resolution.
 ##
-## Rendering: all moving soldiers are batched into one MultiMeshInstance3D
-## per owner (player / enemy / enemy2), so a battle with dozens of units
-## costs at most three draw calls instead of one per soldier. Each owner's
-## batch uses a merged, vertex-colored humanoid mesh (shop troop skins for
-## the player, default Footman for enemies) shared by every soldier of that
-## team, so visuals stay rich with the same one-draw-call-per-owner budget.
-## The pooled Soldier nodes still own movement/arrival; their scene mesh is
-## hidden.
+## Performance: marching soldiers are lightweight data objects simulated and
+## rendered by this manager (no per-soldier scene nodes / scripts). All moving
+## soldiers are batched into one MultiMeshInstance3D per owner (player / enemy
+## / enemy2), so a big battle still costs at most three draw calls and one
+## tight simulation loop. The total number of simultaneously marching soldiers
+## is capped (max_active_soldiers); extra queued soldiers wait safely in their
+## spawn queues instead of piling up nodes and freezing low-end phones.
 
-const SoldierScene := preload("res://scenes/soldiers/soldier.tscn")
 const SoldierSkins := preload("res://scripts/soldiers/soldier_skins.gd")
 const TowerData := preload("res://scripts/towers/tower_data.gd")
 const TeamColors := preload("res://scripts/core/team_colors.gd")
@@ -28,15 +25,33 @@ const RENDER_OWNERS: Array[int] = [
 	TowerData.Owner.ENEMY,
 	TowerData.Owner.ENEMY2,
 ]
+## Hard cap on moving soldier entities; keeps phones smooth in huge battles.
+const ACTIVE_SOLDIERS_HARD_LIMIT := 160
+## Maximum overflow arrivals resolved per frame when migrating an old snapshot.
+const OVERFLOW_ARRIVALS_PER_FRAME := 24
+
+class MarchingSoldier:
+	var owner_type: int = 0
+	var target_tower_id: int = -1
+	var target_position: Vector3 = Vector3.ZERO
+	var position: Vector3 = Vector3.ZERO
+	var speed: float = 6.5
+	var facing: float = 0.0
+	var walk_phase: float = 0.0
+	var walk_rate: float = 11.0
 
 @export var soldier_speed := 6.5
 @export var spawn_interval := 0.08
 @export var lane_spread := 1.1
+## Maximum soldiers marching at once. Additional queued troops pause in their
+## spawn queues until active soldiers arrive and free slots.
+@export var max_active_soldiers := ACTIVE_SOLDIERS_HARD_LIMIT
 
 var _tower_manager: Node
 var _queues: Array = []
 var _pool: Array = []
 var _active: Array = []
+var _overflow_arrivals: Array = []
 var _rng := RandomNumberGenerator.new()
 ## Online guest: spawn moving soldiers as visuals only from host dispatch
 ## events; never take soldiers or resolve combat locally.
@@ -53,8 +68,7 @@ var _batch_counts: Dictionary = {} # owner -> int (reused each frame)
 var _soldier_material: StandardMaterial3D
 
 func _ready() -> void:
-	# Run after the Soldier nodes have moved this frame so the visual batches
-	# always mirror the latest positions (and newly spawned units appear now).
+	# Movement + batched transforms happen together in one process pass.
 	process_priority = 10
 	_rng.randomize()
 	_soldier_material = StandardMaterial3D.new()
@@ -153,17 +167,27 @@ func queue_free_dispatch(source_id: int, target_id: int, owner_type: int, count:
 		"free": true,
 	})
 
+func _active_limit() -> int:
+	return clampi(max_active_soldiers, 16, ACTIVE_SOLDIERS_HARD_LIMIT)
+
 func _process(delta: float) -> void:
 	_process_spawn_queues(delta)
-	_update_render_batches()
+	_advance_and_render(delta)
+	_drain_overflow_arrivals()
 
 func _process_spawn_queues(delta: float) -> void:
+	var limit: int = _active_limit()
 	var i := 0
 	while i < _queues.size():
 		var queue: Dictionary = _queues[i]
-		queue["accum"] = float(queue["accum"]) + delta
-		while float(queue["accum"]) >= spawn_interval and int(queue["remaining"]) > 0:
-			queue["accum"] = float(queue["accum"]) - spawn_interval
+		var acc: float = float(queue.get("accum", 0.0)) + delta
+		while acc >= spawn_interval and int(queue["remaining"]) > 0:
+			if _active.size() >= limit:
+				# Battlefield is at the safe moving-soldier cap: keep one ready
+				# spawn banked and wait for arrivals to free slots.
+				acc = spawn_interval
+				break
+			acc -= spawn_interval
 			var source_id: int = int(queue["source_id"])
 			var target_id: int = int(queue["target_id"])
 			var source_owner: int = int(queue["owner_type"])
@@ -193,53 +217,92 @@ func _process_spawn_queues(delta: float) -> void:
 					break
 				_spawn_soldier(source_id, target_id, taken_owner)
 			queue["remaining"] = int(queue["remaining"]) - 1
+			if _active.size() >= limit:
+				acc = spawn_interval
+				break
+		queue["accum"] = minf(acc, spawn_interval)
 		if int(queue["remaining"]) <= 0:
 			_queues.remove_at(i)
 		else:
 			i += 1
 
-func _update_render_batches() -> void:
+## Moves every marching soldier one frame and writes the batched transforms in
+## the same pass. Arrived soldiers are resolved after the render pass.
+func _advance_and_render(delta: float) -> void:
 	for owner_type in RENDER_OWNERS:
 		_batch_counts[owner_type] = 0
-	for soldier in _active:
-		var owner_type: int = _soldier_owner(soldier)
-		if _batch_counts.has(owner_type):
-			_batch_counts[owner_type] = int(_batch_counts[owner_type]) + 1
+	if _active.is_empty():
+		for owner_type in RENDER_OWNERS:
+			var empty_instance: MultiMeshInstance3D = _batches[owner_type]
+			empty_instance.visible = false
+			empty_instance.multimesh.visible_instance_count = 0
+		return
+	var active_count: int = _active.size()
+	for owner_type in RENDER_OWNERS:
+		_ensure_batch_capacity(owner_type, active_count)
+	var arrived_list: Array = []
+	for item in _active:
+		var soldier: MarchingSoldier = item
+		var to_target: Vector3 = soldier.target_position - soldier.position
+		var distance_sq: float = to_target.length_squared()
+		var step: float = soldier.speed * delta
+		if distance_sq <= step * step or distance_sq < 0.000001:
+			soldier.position = soldier.target_position
+			arrived_list.append(soldier)
+			continue
+		soldier.position += to_target * (step / sqrt(distance_sq))
+		soldier.walk_phase = fmod(soldier.walk_phase + delta * soldier.walk_rate, TAU)
+		var owner_type: int = soldier.owner_type
+		if not _batch_counts.has(owner_type):
+			continue
+		var slot: int = int(_batch_counts[owner_type])
+		_batch_counts[owner_type] = slot + 1
+		var bob: float = absf(sin(soldier.walk_phase)) * 0.05
+		var waddle: float = sin(soldier.walk_phase) * 0.075
+		var basis := Basis(Vector3.UP, soldier.facing) * Basis(Vector3.RIGHT, 0.055) * Basis(Vector3.BACK, waddle)
+		var instance: MultiMeshInstance3D = _batches[owner_type]
+		instance.multimesh.set_instance_transform(slot, Transform3D(basis, soldier.position + Vector3(0.0, 0.015 + bob, 0.0)))
 	for owner_type in RENDER_OWNERS:
 		var count: int = int(_batch_counts[owner_type])
-		var instance: MultiMeshInstance3D = _batches[owner_type]
+		var instance2: MultiMeshInstance3D = _batches[owner_type]
 		if count <= 0:
-			instance.visible = false
-			instance.multimesh.visible_instance_count = 0
-			continue
-		_ensure_batch_capacity(owner_type, count)
-		instance.visible = true
-		instance.multimesh.visible_instance_count = count
-	var slots: Dictionary = {}
-	for owner_type in RENDER_OWNERS:
-		slots[owner_type] = 0
-	for soldier in _active:
-		var owner_type: int = _soldier_owner(soldier)
-		if not slots.has(owner_type):
-			continue
-		var slot: int = int(slots[owner_type])
-		var instance: MultiMeshInstance3D = _batches[owner_type]
-		var pos: Vector3 = (soldier as Node3D).position
-		var facing: float = float(soldier.get("facing"))
-		var phase: float = float(soldier.get("walk_phase"))
-		var bob: float = absf(sin(phase)) * 0.05
-		var waddle: float = sin(phase) * 0.075
-		var basis := Basis(Vector3.UP, facing) * Basis(Vector3.RIGHT, 0.055) * Basis(Vector3.BACK, waddle)
-		instance.multimesh.set_instance_transform(
-			slot,
-			Transform3D(basis, pos + Vector3(0.0, 0.015 + bob, 0.0))
-		)
-		slots[owner_type] = slot + 1
+			instance2.visible = false
+			instance2.multimesh.visible_instance_count = 0
+		else:
+			instance2.visible = true
+			instance2.multimesh.visible_instance_count = count
+	if arrived_list.is_empty():
+		return
+	for item in arrived_list:
+		var arrived: MarchingSoldier = item
+		_active.erase(arrived)
+		_pool.append(arrived)
+	for item in arrived_list:
+		_resolve_arrival(item)
 
-func _soldier_owner(soldier) -> int:
-	if soldier == null or not is_instance_valid(soldier):
-		return -1
-	return int(soldier.get("owner_type"))
+func _resolve_arrival(soldier: MarchingSoldier) -> void:
+	if _visual_only or _tower_manager == null:
+		return
+	var result: int = _tower_manager.resolve_soldier_arrival(soldier.target_tower_id, soldier.owner_type)
+	arrival_resolved.emit(soldier.target_tower_id, soldier.owner_type, result)
+
+## Old saves could contain more in-flight soldiers than the new cap; resolve
+## the excess safely over several frames instead of spawning a huge batch.
+func _drain_overflow_arrivals() -> void:
+	if _overflow_arrivals.is_empty():
+		return
+	var budget: int = OVERFLOW_ARRIVALS_PER_FRAME
+	while budget > 0 and not _overflow_arrivals.is_empty():
+		var entry: Dictionary = _overflow_arrivals.pop_front()
+		budget -= 1
+		if _visual_only or _tower_manager == null:
+			continue
+		var target_id: int = int(entry.get("target_id", -1))
+		var owner_type: int = int(entry.get("owner_type", 0))
+		if target_id < 0:
+			continue
+		var result: int = _tower_manager.resolve_soldier_arrival(target_id, owner_type)
+		arrival_resolved.emit(target_id, owner_type, result)
 
 func _ensure_batch_capacity(owner_type: int, needed: int) -> void:
 	var capacity: int = int(_batch_capacities.get(owner_type, 0))
@@ -260,11 +323,19 @@ func _spawn_soldier(source_id: int, target_id: int, owner_type: int) -> void:
 	var to_position: Vector3 = target.world_position + _random_offset(0.25, 1.1)
 	from_position.y = 0.0
 	to_position.y = 0.0
-	var soldier: Node3D = _get_soldier()
+	var soldier: MarchingSoldier = _get_soldier_data()
+	soldier.owner_type = owner_type
+	soldier.target_tower_id = target_id
+	soldier.target_position = to_position
+	soldier.position = from_position
+	var direction: Vector3 = to_position - from_position
+	soldier.facing = atan2(direction.x, direction.z) if direction.length_squared() > 0.000001 else 0.0
+	soldier.walk_phase = _rng.randf_range(0.0, TAU)
 	var speed: float = soldier_speed
 	if owner_type == TowerData.Owner.PLAYER:
 		speed *= maxf(player_speed_multiplier, 0.1)
-	soldier.configure(owner_type, from_position, to_position, target_id, speed, null, _rng.randf_range(0.0, TAU))
+	soldier.speed = speed
+	soldier.walk_rate = clampf(speed * 3.4, 4.0, 11.0)
 	_active.append(soldier)
 
 func _random_offset(min_radius: float, max_radius: float) -> Vector3:
@@ -272,34 +343,30 @@ func _random_offset(min_radius: float, max_radius: float) -> Vector3:
 	var radius := _rng.randf_range(min_radius, max_radius)
 	return Vector3(cos(angle), 0.0, sin(angle)) * radius
 
-func _get_soldier() -> Node3D:
+func _get_soldier_data() -> MarchingSoldier:
 	if not _pool.is_empty():
-		return _pool.pop_back()
-	var soldier: Node3D = SoldierScene.instantiate()
-	soldier.arrived.connect(_on_soldier_arrived)
-	add_child(soldier)
-	return soldier
-
-func _on_soldier_arrived(soldier: Node3D) -> void:
-	_active.erase(soldier)
-	var tower_id: int = soldier.target_tower_id
-	var owner_type: int = soldier.owner_type
-	if _visual_only:
-		soldier.deactivate()
-		_pool.append(soldier)
-		return
-	var result: int = _tower_manager.resolve_soldier_arrival(tower_id, owner_type)
-	soldier.deactivate()
-	_pool.append(soldier)
-	arrival_resolved.emit(tower_id, owner_type, result)
+		return _pool.pop_back() as MarchingSoldier
+	return MarchingSoldier.new()
 
 func get_active_soldier_count() -> int:
 	return _active.size()
+
+func get_active_limit() -> int:
+	return _active_limit()
 
 func get_queued_soldier_count() -> int:
 	var total := 0
 	for queue in _queues:
 		total += int(queue["remaining"])
+	return total
+
+## Pending free Reinforce troops still waiting to spawn (used to keep free
+## ability streams bounded when the battlefield is already saturated).
+func get_free_queued_soldier_count() -> int:
+	var total := 0
+	for queue in _queues:
+		if bool(queue.get("free", false)) and not bool(queue.get("visual", false)):
+			total += int(queue.get("remaining", 0))
 	return total
 
 func get_pool_size() -> int:
@@ -321,18 +388,15 @@ func get_snapshot() -> Dictionary:
 			"free": bool(queue.get("free", false)),
 		})
 	var soldiers: Array = []
-	for soldier in _active:
-		if soldier == null or not is_instance_valid(soldier):
-			continue
-		var pos: Vector3 = (soldier as Node3D).position
-		var target_pos: Vector3 = soldier.target_position
+	for item in _active:
+		var soldier: MarchingSoldier = item
 		soldiers.append({
-			"owner_type": int(soldier.owner_type),
-			"target_id": int(soldier.target_tower_id),
-			"position": [pos.x, pos.y, pos.z],
-			"target_position": [target_pos.x, target_pos.y, target_pos.z],
-			"speed": float(soldier.speed),
-			"walk_phase": float(soldier.walk_phase),
+			"owner_type": soldier.owner_type,
+			"target_id": soldier.target_tower_id,
+			"position": [soldier.position.x, soldier.position.y, soldier.position.z],
+			"target_position": [soldier.target_position.x, soldier.target_position.y, soldier.target_position.z],
+			"speed": soldier.speed,
+			"walk_phase": soldier.walk_phase,
 		})
 	return {"queues": queues, "soldiers": soldiers}
 
@@ -340,10 +404,9 @@ func get_snapshot() -> Dictionary:
 ## is being rebuilt, before the first frame of gameplay.
 func restore_snapshot(data: Dictionary) -> void:
 	_queues.clear()
-	for soldier in _active:
-		if soldier != null and is_instance_valid(soldier):
-			soldier.deactivate()
-			_pool.append(soldier)
+	_overflow_arrivals.clear()
+	for item in _active:
+		_pool.append(item)
 	_active.clear()
 	var queues_value: Variant = data.get("queues", [])
 	if typeof(queues_value) == TYPE_ARRAY:
@@ -362,6 +425,7 @@ func restore_snapshot(data: Dictionary) -> void:
 				"accum": float(q.get("accum", 0.0)),
 				"free": bool(q.get("free", false)),
 			})
+	var limit: int = _active_limit()
 	var soldiers_value: Variant = data.get("soldiers", [])
 	if typeof(soldiers_value) == TYPE_ARRAY:
 		for item in (soldiers_value as Array):
@@ -371,18 +435,24 @@ func restore_snapshot(data: Dictionary) -> void:
 			var target_id: int = int(s.get("target_id", -1))
 			if target_id < 0:
 				continue
+			if _active.size() >= limit:
+				_overflow_arrivals.append({
+					"target_id": target_id,
+					"owner_type": int(s.get("owner_type", 0)),
+				})
+				continue
 			var pos: Vector3 = _vec3_from_snapshot(s.get("position", null), Vector3.ZERO)
 			var target_pos: Vector3 = _vec3_from_snapshot(s.get("target_position", null), pos)
-			var soldier: Node3D = _get_soldier()
-			soldier.configure(
-				int(s.get("owner_type", 0)),
-				pos,
-				target_pos,
-				target_id,
-				float(s.get("speed", soldier_speed)),
-				null,
-				float(s.get("walk_phase", 0.0))
-			)
+			var soldier: MarchingSoldier = _get_soldier_data()
+			soldier.owner_type = int(s.get("owner_type", 0))
+			soldier.target_tower_id = target_id
+			soldier.target_position = target_pos
+			soldier.position = pos
+			var direction: Vector3 = target_pos - pos
+			soldier.facing = atan2(direction.x, direction.z) if direction.length_squared() > 0.000001 else 0.0
+			soldier.speed = float(s.get("speed", soldier_speed))
+			soldier.walk_phase = float(s.get("walk_phase", 0.0))
+			soldier.walk_rate = clampf(soldier.speed * 3.4, 4.0, 11.0)
 			_active.append(soldier)
 
 static func _vec3_from_snapshot(value: Variant, fallback: Vector3) -> Vector3:

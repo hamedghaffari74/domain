@@ -105,6 +105,10 @@ var _tower_abilities: Dictionary = {}
 var _ability_timer: Timer = null
 var _ability_panel: PanelContainer = null
 var _ability_tower_id := -1
+var _ability_arrow_budget := 0
+var _ability_text_budget := 0
+var _hud_dirty := false
+var _hud_flush_accum := 0.0
 ## Rewarded-ad attempt state (local defense-in-depth). Source of truth for
 ## "one reward per attempt" is RewardedAdsManager, but we also guard locally.
 var _ad_attempt_id := ""
@@ -580,6 +584,11 @@ func _on_tower_ability_purchase(tower_id: int, ability_id: String) -> void:
 func _on_tower_ability_tick() -> void:
 	if _game_over or _mp_active or not _ironwall_mode:
 		return
+	# Visual effects are budgeted per tick so many upgraded towers cannot
+	# create a huge burst of arrows/labels on a weak phone. Damage still
+	# applies for every arrow regardless of the visual budget.
+	_ability_arrow_budget = 36
+	_ability_text_budget = 20
 	for tower in _tower_manager.get_towers():
 		if tower.owner_type != TowerData.Owner.PLAYER or tower.soldier_count <= 0:
 			continue
@@ -624,7 +633,9 @@ func _fire_tower_ability_volley(source, level: int) -> void:
 			var view = _tower_views.get(int(target.id), null)
 			if view != null and view.has_method("flash_combat"):
 				view.flash_combat()
-			_spawn_floating_text(target.world_position + Vector3(0.0, 2.75, 0.0), "-%d" % killed, Color(1.0, 0.72, 0.32), 0.0052)
+			if _ability_text_budget > 0:
+				_ability_text_budget -= 1
+				_spawn_floating_text(target.world_position + Vector3(0.0, 2.75, 0.0), "-%d" % killed, Color(1.0, 0.72, 0.32), 0.0052)
 	if any_hit:
 		AudioManager.play_sfx(&"combat")
 
@@ -632,18 +643,28 @@ func _fire_tower_ability_reinforce(source, level: int) -> void:
 	var count: int = IronwallAbilities.troops_for_level(level)
 	if count <= 0:
 		return
+	# Do not pour infinite free troops into an already saturated battlefield;
+	# normal queues drain as soldiers arrive, keeping phone load bounded.
+	var active_now: int = int(_army_manager.get_active_soldier_count())
+	var free_pending: int = int(_army_manager.get_free_queued_soldier_count())
+	var active_limit: int = int(_army_manager.get_active_limit())
+	if active_now + free_pending >= active_limit + 20:
+		return
 	var target = _find_reinforce_target(source)
 	if target == null:
 		return
 	_army_manager.queue_free_dispatch(int(source.id), int(target.id), TowerData.Owner.PLAYER, count)
 
 ## Weakest reachable friendly tower other than source (ties -> nearest).
+## Towers already at full capacity cannot receive more reinforcements.
 func _find_reinforce_target(source):
 	var best = null
 	var best_count := 999999999
 	var best_dist := INF
 	for tower in _tower_manager.get_towers():
 		if int(tower.id) == int(source.id) or tower.owner_type != TowerData.Owner.PLAYER:
+			continue
+		if int(tower.soldier_count) >= int(tower.max_capacity):
 			continue
 		if _tower_manager.is_route_blocked(source.world_position, tower.world_position):
 			continue
@@ -656,6 +677,11 @@ func _find_reinforce_target(source):
 	return best
 
 func _spawn_ability_arrow(from_pos: Vector3, to_pos: Vector3, index: int, color: Color) -> void:
+	if _ability_arrow_budget <= 0:
+		return
+	if get_tree().get_nodes_in_group("ability_arrows").size() >= 48:
+		return
+	_ability_arrow_budget -= 1
 	var dir: Vector3 = to_pos - from_pos
 	var length: float = dir.length()
 	if length < 0.05:
@@ -1002,10 +1028,21 @@ func _on_soldier_count_changed(tower_id: int, new_count: int) -> void:
 	var view = _tower_views.get(tower_id, null)
 	if view != null:
 		view.update_soldier_count(new_count)
-	_update_hud()
+	# Smooth production can fire many count changes per second; the HUD stats
+	# card refreshes at most 10x/s from _process instead of on every tick.
+	_hud_dirty = true
 
 func _on_capacity_changed(_tower_id: int, _new_capacity: int) -> void:
-	_update_hud()
+	_hud_dirty = true
+
+func _flush_hud_throttled(delta: float) -> void:
+	if not _hud_dirty:
+		return
+	_hud_flush_accum += delta
+	if _hud_flush_accum >= 0.1:
+		_hud_flush_accum = 0.0
+		_hud_dirty = false
+		_update_hud()
 
 func _on_combat_occurred(tower_id: int) -> void:
 	var view = _tower_views.get(tower_id, null)
@@ -1158,6 +1195,8 @@ func _recalculate_production_rates(player_area: float, enemy_areas: Dictionary) 
 		_tower_manager.set_owner_production_rate(int(enemy_owner), enemy_rate)
 
 func _update_hud() -> void:
+	_hud_dirty = false
+	_hud_flush_accum = 0.0
 	var local_owner: int = _local_owner_type()
 	var player_area: float = _territory.get_owner_area(local_owner)
 	var total_area: float = _territory.get_total_area()
@@ -1605,6 +1644,8 @@ func _setup_crown_hunt() -> void:
 	set_process(_mp_host if _mp_active else true)
 
 func _process(delta: float) -> void:
+	if not get_tree().paused:
+		_flush_hud_throttled(delta)
 	if _mp_active:
 		if _game_over or not _mp_host:
 			return
