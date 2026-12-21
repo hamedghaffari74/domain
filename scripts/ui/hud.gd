@@ -9,11 +9,15 @@ extends Control
 
 signal back_pressed
 signal ad_reward_pressed
+signal zoom_in_pressed
+signal zoom_out_pressed
+signal zoom_reset_pressed
 
 const TeamColors := preload("res://scripts/core/team_colors.gd")
 const RoyalBuildings := preload("res://scripts/campaign/royal_buildings.gd")
 const RoyalBuildingIcon := preload("res://scripts/ui/royal_building_icon.gd")
 const MapTooltip := preload("res://scripts/ui/map_tooltip.gd")
+const ZoomButton := preload("res://scripts/ui/zoom_button.gd")
 
 @onready var _area_value_label: Label = $TerritoryCard/VBox/AreaRow/AreaValueLabel
 @onready var _area_detail_label: Label = $TerritoryCard/VBox/AreaRow/AreaDetailLabel
@@ -37,9 +41,11 @@ const MapTooltip := preload("res://scripts/ui/map_tooltip.gd")
 @onready var _ironwall_layer_row: HBoxContainer = $IronwallCard/VBox/LayerRow
 @onready var _ironwall_status_label: Label = $IronwallCard/VBox/HeaderRow/IronwallStatus
 @onready var _ironwall_progress: ProgressBar = $IronwallCard/VBox/IronwallProgress
+@onready var _royal_toggle: Button = $RoyalBonusToggle
 @onready var _royal_bonus_card: PanelContainer = $RoyalBonusCard
-@onready var _royal_row: HBoxContainer = $RoyalBonusCard/VBox/RoyalRow
-@onready var _relic_row: HBoxContainer = $RoyalBonusCard/VBox/RelicRow
+@onready var _royal_row: VBoxContainer = $RoyalBonusCard/VBox/RoyalRow
+@onready var _relic_row: VBoxContainer = $RoyalBonusCard/VBox/RelicRow
+@onready var _zoom_controls: VBoxContainer = $ZoomControls
 
 var _ironwall_chips: Array[Dictionary] = []
 var _ironwall_layer_cache: Array = []
@@ -47,6 +53,10 @@ var _ironwall_bar_style: StyleBoxFlat = null
 var _royal_pill_nodes: Array[Dictionary] = []
 var _relic_pill_nodes: Array[Dictionary] = []
 var _map_tooltip: Control = null
+var _zoom_in_button: Button = null
+var _zoom_out_button: Button = null
+var _zoom_reset_button: Button = null
+var _zoom_label: Label = null
 
 func _ready() -> void:
 	_back_button.pressed.connect(_on_back_button_pressed)
@@ -56,13 +66,66 @@ func _ready() -> void:
 	_ad_notice_label.visible = false
 	_crown_card.visible = false
 	_ironwall_card.visible = false
+	_royal_toggle.visible = false
 	_royal_bonus_card.visible = false
+	_style_royal_toggle()
+	_royal_toggle.toggled.connect(_on_royal_bonus_toggled)
 	_tint_territory_bar()
 	_tint_crown_bar()
 	_tint_ironwall_bar(Color(1.0, 0.82, 0.32))
 	_map_tooltip = MapTooltip.new()
 	_map_tooltip.name = "MapTooltip"
 	add_child(_map_tooltip)
+	_build_zoom_controls()
+
+## Map zoom buttons (+ / - / reset) shared by every level and mode. They sit
+## in the open right-hand margin below the rewarded-ad button.
+func _build_zoom_controls() -> void:
+	if _zoom_controls == null:
+		return
+	for child in _zoom_controls.get_children():
+		child.queue_free()
+	var accent := Color(0.86, 0.68, 0.38)
+	_zoom_in_button = _make_zoom_button("ZoomInButton", ZoomButton.Kind.ZOOM_IN, "Zoom in", accent, zoom_in_pressed)
+	_zoom_out_button = _make_zoom_button("ZoomOutButton", ZoomButton.Kind.ZOOM_OUT, "Zoom out", accent, zoom_out_pressed)
+	_zoom_reset_button = _make_zoom_button("ZoomResetButton", ZoomButton.Kind.RESET, "Reset zoom (overview)", accent, zoom_reset_pressed)
+	_zoom_label = Label.new()
+	_zoom_label.name = "ZoomPercent"
+	_zoom_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_zoom_label.add_theme_font_size_override("font_size", 10)
+	_zoom_label.add_theme_color_override("font_color", Color(0.86, 0.84, 0.76))
+	_zoom_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.55))
+	_zoom_label.add_theme_constant_override("outline_size", 3)
+	_zoom_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_zoom_label.text = "100%"
+	_zoom_controls.add_child(_zoom_label)
+
+func _make_zoom_button(node_name: String, kind: int, tip: String, accent: Color, sig: Signal) -> Button:
+	var button: Button = ZoomButton.new()
+	button.name = node_name
+	button.call("setup", kind, accent)
+	button.tooltip_text = tip
+	button.set_meta(&"ui_sound", &"select")
+	button.pressed.connect(func() -> void: sig.emit())
+	_zoom_controls.add_child(button)
+	return button
+
+## Updates the zoom buttons + percentage readout (overview = 100%).
+func set_zoom_state(zoom: float, min_zoom: float, max_zoom: float) -> void:
+	if _zoom_label != null:
+		_zoom_label.text = "%d%%" % int(round(zoom * 100.0))
+	if _zoom_in_button != null:
+		var can_zoom_in: bool = zoom < max_zoom - 0.001
+		_zoom_in_button.disabled = not can_zoom_in
+		_zoom_in_button.modulate = Color.WHITE if can_zoom_in else Color(1.0, 1.0, 1.0, 0.8)
+		_zoom_in_button.queue_redraw()
+	if _zoom_out_button != null:
+		var can_zoom_out: bool = zoom > min_zoom + 0.001
+		_zoom_out_button.disabled = not can_zoom_out
+		_zoom_out_button.modulate = Color.WHITE if can_zoom_out else Color(1.0, 1.0, 1.0, 0.8)
+		_zoom_out_button.queue_redraw()
+	if _zoom_reset_button != null:
+		_zoom_reset_button.queue_redraw()
 
 ## The territory bar shows the player's share, so it uses the player's team
 ## color from TeamColors instead of a color baked into the theme.
@@ -170,13 +233,16 @@ func set_ironwall_state(status: String, held: float, total: float, color: Color,
 				label.add_theme_color_override("font_color", Color(0.78, 0.79, 0.82))
 		chip["panel"].queue_redraw()
 
-## Ironwall Siege: show the Royal Bonus bar (all five Royal Buildings with
-## their current Ironwall numbers + the three reclaimable Relic tower buffs).
+## Ironwall Siege: show the collapsed Royal Bonus button in the empty strip
+## under the territory card. The full five-building + three-relic list opens
+## only when tapped, so the HUD never permanently covers courtyard towers.
 func show_ironwall_royal_bar() -> void:
-	_royal_bonus_card.visible = true
+	_royal_toggle.visible = true
+	_royal_toggle.set_pressed_no_signal(false)
+	_royal_bonus_card.visible = false
 
 func update_ironwall_royal_bar(buildings: Array, relics: Array, pulse_ids: Array = []) -> void:
-	_royal_bonus_card.visible = true
+	_royal_toggle.visible = true
 	if _royal_pill_nodes.size() != buildings.size():
 		for child in _royal_row.get_children():
 			child.queue_free()
@@ -275,6 +341,44 @@ func update_ironwall_royal_bar(buildings: Array, relics: Array, pulse_ids: Array
 		(node2["panel"] as Control).queue_redraw()
 		if active and pulse_ids.has("relic_%d" % int(entry3.get("role", 0))):
 			_pulse_pill(node2["panel"] as Control)
+	if not pulse_ids.is_empty() and not _royal_bonus_card.visible:
+		_pulse_royal_toggle()
+
+func _style_royal_toggle() -> void:
+	_royal_toggle.focus_mode = Control.FOCUS_NONE
+	_royal_toggle.add_theme_font_size_override("font_size", 12)
+	for key in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+		_royal_toggle.add_theme_color_override(key, Color(0.97, 0.94, 0.85))
+	_royal_toggle.add_theme_stylebox_override("normal", _royal_toggle_box(Color(0.085, 0.095, 0.125, 0.94), 0.62, 0))
+	_royal_toggle.add_theme_stylebox_override("hover", _royal_toggle_box(Color(0.14, 0.15, 0.19, 0.97), 0.9, 0))
+	_royal_toggle.add_theme_stylebox_override("pressed", _royal_toggle_box(Color(0.3, 0.22, 0.1, 0.97), 0.95, 2))
+	_royal_toggle.add_theme_stylebox_override("focus", StyleBoxEmpty.new())
+
+func _royal_toggle_box(bg: Color, border_alpha: float, extra_top: int) -> StyleBoxFlat:
+	var box := StyleBoxFlat.new()
+	box.bg_color = bg
+	box.border_color = Color(0.9, 0.72, 0.4, border_alpha)
+	box.set_border_width_all(1)
+	box.border_width_bottom = 2
+	box.set_corner_radius_all(10)
+	box.content_margin_left = 8
+	box.content_margin_right = 8
+	box.content_margin_top = 4 + extra_top
+	box.content_margin_bottom = 4
+	box.shadow_color = Color(0, 0, 0, 0.28)
+	box.shadow_size = 4
+	box.shadow_offset = Vector2(0, 2)
+	return box
+
+func _on_royal_bonus_toggled(toggled_on: bool) -> void:
+	_royal_bonus_card.visible = toggled_on
+	AudioManager.play_ui(&"select")
+
+func _pulse_royal_toggle() -> void:
+	_royal_toggle.pivot_offset = _royal_toggle.size * 0.5
+	var t := create_tween()
+	t.tween_property(_royal_toggle, "scale", Vector2(1.1, 1.1), 0.12).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	t.tween_property(_royal_toggle, "scale", Vector2.ONE, 0.24).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 
 func _pulse_pill(panel: Control) -> void:
 	panel.pivot_offset = panel.size * 0.5

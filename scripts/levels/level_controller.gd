@@ -84,7 +84,20 @@ const IRONWALL_BALLISTA_DAMAGE_PER_LEVEL := 10
 const IRONWALL_DRUM_PRODUCTION_BONUS := 0.5
 const IRONWALL_SIGNAL_MARCH_BONUS := 0.5
 const IRONWALL_VAULT_CAPACITY_MULT := 2.0
+## Ironwall maps are tall and carry a top HUD margin; opening 15% closer keeps
+## the whole tower layout readable on phones while still fitting top-to-bottom.
+const IRONWALL_START_ZOOM := 1.15
+const MAP_PAN_THRESHOLD := 7.0
+const MAP_TAP_MAX_DISTANCE := 18.0
 var _press_screen_pos := Vector2.ZERO
+var _left_press_active := false
+var _panning := false
+var _pan_button := 0
+var _pan_grab_world := Vector2.ZERO
+var _touch_points: Dictionary = {}
+var _multi_touch := false
+var _pinch_last_dist := 0.0
+var _pinch_last_mid := Vector2.ZERO
 ## Rewarded-ad attempt state (local defense-in-depth). Source of truth for
 ## "one reward per attempt" is RewardedAdsManager, but we also guard locally.
 var _ad_attempt_id := ""
@@ -143,6 +156,11 @@ func _ready() -> void:
 
 	_hud.back_pressed.connect(_on_back_pressed)
 	_hud.ad_reward_pressed.connect(_on_ad_reward_pressed)
+	_hud.zoom_in_pressed.connect(_on_zoom_in_pressed)
+	_hud.zoom_out_pressed.connect(_on_zoom_out_pressed)
+	_hud.zoom_reset_pressed.connect(_on_zoom_reset_pressed)
+	_camera.zoom_changed.connect(_on_camera_zoom_changed)
+	_on_camera_zoom_changed(_camera.get_zoom(), _camera.get_min_zoom(), _camera.get_max_zoom())
 	_result_screen.retry_pressed.connect(_on_retry_pressed)
 	_result_screen.campaign_pressed.connect(_on_back_pressed)
 	_tutorial.highlight_requested.connect(_on_tutorial_highlight)
@@ -303,7 +321,7 @@ func _apply_layout() -> void:
 		var top_margin: float = 5.5 + maxf(0.0, map_size.y - 32.0) * 0.27
 		camera_size.y += top_margin
 		camera_center = Vector2(0.0, -top_margin * 0.5)
-	_camera.configure(camera_size, camera_center)
+	_camera.configure(camera_size, camera_center, IRONWALL_START_ZOOM if _ironwall_mode else 1.0)
 	_territory.map_half_width = map_size.x * 0.5
 	_territory.map_half_depth = map_size.y * 0.5
 	_scenery.configure(map_size * 0.5 - Vector2(0.5, 0.5), int(_layout.scenery_seed), int(_layout.scenery_count))
@@ -459,20 +477,198 @@ func _show_royal_building_tooltip(entry: Dictionary) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if _game_over:
 		return
-	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-		if event.pressed:
-			_press_screen_pos = event.position
-			if _ironwall_mode:
+	if event is InputEventScreenTouch:
+		_handle_screen_touch(event as InputEventScreenTouch)
+		return
+	if event is InputEventScreenDrag:
+		_handle_screen_drag(event as InputEventScreenDrag)
+		return
+	if event is InputEventMagnifyGesture:
+		_camera.zoom_at_screen((event as InputEventMagnifyGesture).factor, event.position)
+		return
+	if event is InputEventMouseButton:
+		_handle_mouse_button(event as InputEventMouseButton)
+		return
+	if event is InputEventMouseMotion:
+		_handle_mouse_motion(event as InputEventMouseMotion)
+
+## Mouse / trackpad map controls (also fed by emulated mouse events from a
+## single finger on touch screens):
+##   wheel                -> zoom around the cursor
+##   drag empty ground    -> pan the map
+##   right / middle drag  -> pan even when starting on a tower
+##   drag owned tower     -> unchanged army dispatch; a short tap shows info
+func _handle_mouse_button(event: InputEventMouseButton) -> void:
+	var pos: Vector2 = event.position
+	match event.button_index:
+		MOUSE_BUTTON_WHEEL_UP:
+			if event.pressed and not _multi_touch:
+				_camera.zoom_wheel(1.0, pos)
+			return
+		MOUSE_BUTTON_WHEEL_DOWN:
+			if event.pressed and not _multi_touch:
+				_camera.zoom_wheel(-1.0, pos)
+			return
+		MOUSE_BUTTON_LEFT:
+			if _multi_touch:
+				return
+			if event.pressed:
+				_left_press_active = true
+				_press_screen_pos = pos
+				_drag_source = -1
+				_drag_target = -1
+				_panning = false
+				_pan_button = MOUSE_BUTTON_LEFT
 				_hud.hide_map_tooltip()
-			_begin_drag(event.position)
-		else:
-			var release_pos: Vector2 = event.position
-			var tap_dist: float = _press_screen_pos.distance_to(release_pos)
-			_end_drag(release_pos)
-			if _ironwall_mode and tap_dist <= 18.0:
-				_handle_map_tap(release_pos)
-	elif event is InputEventMouseMotion and _drag_source != -1:
+				_begin_drag(pos)
+			else:
+				if not _left_press_active:
+					return
+				_left_press_active = false
+				var was_panning: bool = _panning
+				var was_tower_drag: bool = _drag_source != -1
+				_panning = false
+				_pan_button = 0
+				var tap_dist: float = _press_screen_pos.distance_to(pos)
+				if was_tower_drag:
+					_end_drag(pos)
+					if _ironwall_mode and tap_dist <= MAP_TAP_MAX_DISTANCE:
+						_handle_map_tap(pos)
+				elif not was_panning and tap_dist <= MAP_TAP_MAX_DISTANCE:
+					if _ironwall_mode:
+						_handle_map_tap(pos)
+				elif not was_panning:
+					_hud.hide_map_tooltip()
+			return
+		MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE:
+			if _multi_touch:
+				return
+			if event.pressed:
+				_cancel_dispatch_drag()
+				_left_press_active = false
+				_panning = true
+				_pan_button = event.button_index
+				_pan_grab_world = _camera.ground_at_screen(pos)
+				_hud.hide_map_tooltip()
+			elif _panning and _pan_button == event.button_index:
+				_panning = false
+				_pan_button = 0
+
+func _handle_mouse_motion(event: InputEventMouseMotion) -> void:
+	if _multi_touch:
+		return
+	if _panning:
+		_camera.pan_ground_to_screen(_pan_grab_world, event.position)
+		_hud.hide_map_tooltip()
+		return
+	if _left_press_active and _drag_source == -1:
+		if event.position.distance_to(_press_screen_pos) >= MAP_PAN_THRESHOLD:
+			_panning = true
+			_pan_button = MOUSE_BUTTON_LEFT
+			_pan_grab_world = _camera.ground_at_screen(_press_screen_pos)
+			_camera.pan_ground_to_screen(_pan_grab_world, event.position)
+			_hud.hide_map_tooltip()
+		return
+	if _drag_source != -1:
 		_update_drag_hover(event.position)
+
+## Touch gestures: a single finger keeps using the emulated mouse path above
+## (tap tooltips, army drags, panning from empty ground). Two fingers switch
+## to pinch zoom + drag panning and cancel any army drag / mouse pan in flight.
+func _handle_screen_touch(event: InputEventScreenTouch) -> void:
+	if event.pressed:
+		_touch_points[event.index] = event.position
+		if _touch_points.size() >= 2:
+			if not _multi_touch:
+				_multi_touch = true
+				_cancel_dispatch_drag()
+				_left_press_active = false
+				_panning = false
+				_pan_button = 0
+				_hud.hide_map_tooltip()
+			_reset_pinch_metrics()
+	else:
+		_touch_points.erase(event.index)
+		if _touch_points.size() < 2:
+			_pinch_last_dist = 0.0
+		if _touch_points.is_empty():
+			_multi_touch = false
+			_pinch_last_dist = 0.0
+
+func _handle_screen_drag(event: InputEventScreenDrag) -> void:
+	_touch_points[event.index] = event.position
+	if _touch_points.size() < 2:
+		return
+	var pair := _pinch_pair()
+	if pair.size() < 2:
+		return
+	var a: Vector2 = pair[0]
+	var b: Vector2 = pair[1]
+	var mid: Vector2 = (a + b) * 0.5
+	var dist: float = maxf(1.0, a.distance_to(b))
+	if _pinch_last_dist <= 0.0:
+		_pinch_last_dist = dist
+		_pinch_last_mid = mid
+		return
+	var moved := false
+	if mid.distance_squared_to(_pinch_last_mid) > 0.01:
+		var grab_world: Vector2 = _camera.ground_at_screen(_pinch_last_mid)
+		_camera.pan_ground_to_screen(grab_world, mid)
+		moved = true
+	var factor: float = dist / _pinch_last_dist
+	if absf(factor - 1.0) > 0.0005:
+		_camera.zoom_at_screen(factor, mid)
+		moved = true
+	if moved:
+		_hud.hide_map_tooltip()
+	_pinch_last_dist = dist
+	_pinch_last_mid = mid
+
+func _reset_pinch_metrics() -> void:
+	_pinch_last_dist = 0.0
+	_pinch_last_mid = Vector2.ZERO
+	var pair := _pinch_pair()
+	if pair.size() < 2:
+		return
+	var a: Vector2 = pair[0]
+	var b: Vector2 = pair[1]
+	_pinch_last_mid = (a + b) * 0.5
+	_pinch_last_dist = maxf(1.0, a.distance_to(b))
+
+func _pinch_pair() -> Array:
+	var points: Array = []
+	for idx in _touch_points.keys():
+		points.append(_touch_points[idx])
+		if points.size() == 2:
+			break
+	return points
+
+func _cancel_dispatch_drag() -> void:
+	if _drag_source == -1:
+		return
+	var source_view = _tower_views.get(_drag_source, null)
+	if source_view != null:
+		source_view.set_highlight(false)
+	_clear_target_highlight()
+	_drag_source = -1
+	_drag_target = -1
+
+func _on_zoom_in_pressed() -> void:
+	if not _game_over and _camera.zoom_in():
+		AudioManager.play_ui(&"select")
+
+func _on_zoom_out_pressed() -> void:
+	if not _game_over and _camera.zoom_out():
+		AudioManager.play_ui(&"select")
+
+func _on_zoom_reset_pressed() -> void:
+	if not _game_over:
+		_camera.reset_view()
+		AudioManager.play_ui(&"select")
+
+func _on_camera_zoom_changed(zoom_value: float, min_zoom: float, max_zoom: float) -> void:
+	_hud.set_zoom_state(zoom_value, min_zoom, max_zoom)
+	_hud.hide_map_tooltip()
 
 func _begin_drag(screen_position: Vector2) -> void:
 	var tower_id := _tower_at_screen(screen_position)
