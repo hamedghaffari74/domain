@@ -29,6 +29,7 @@ const DifficultyPresets := preload("res://scripts/core/difficulty.gd")
 const Cosmetics := preload("res://scripts/campaign/cosmetics.gd")
 const TeamColors := preload("res://scripts/core/team_colors.gd")
 const RoyalBuildings := preload("res://scripts/campaign/royal_buildings.gd")
+const IronwallAbilities := preload("res://scripts/campaign/ironwall_abilities.gd")
 
 const SAVE_PATH := "user://campaign_progress.json"
 const REWARD_CONFIG_PATH := "res://resources/configs/campaign_rewards.tres"
@@ -956,6 +957,85 @@ func record_ironwall_victory(level_id: int, difficulty: int) -> Dictionary:
 	_save_progress()
 	progression_changed.emit()
 	wallet_changed.emit(_coins, _gems)
+	return result
+
+# --- Ironwall Siege: per-tower abilities (bought/upgraded with coins) -----
+
+func _ironwall_ability_key(level_id: int, tower_id: int) -> String:
+	return "%d:%d" % [level_id, tower_id]
+
+## Levels of both tower abilities for one stage/tower: {"volley": 0..5,
+## "reinforce": 0..5}. Persisted across runs and pause/resume snapshots.
+func get_ironwall_tower_abilities(level_id: int, tower_id: int) -> Dictionary:
+	var out := {"volley": 0, "reinforce": 0}
+	var section := get_extra_save(IRONWALL_EXTRA_KEY)
+	var table_value: Variant = section.get("tower_abilities", {})
+	if typeof(table_value) != TYPE_DICTIONARY:
+		return out
+	var entry_value: Variant = (table_value as Dictionary).get(_ironwall_ability_key(level_id, tower_id), null)
+	if typeof(entry_value) != TYPE_DICTIONARY:
+		return out
+	var entry: Dictionary = entry_value
+	for id in IronwallAbilities.ORDER:
+		var ability_id: String = str(id)
+		out[ability_id] = clampi(int(entry.get(ability_id, 0)), 0, IronwallAbilities.MAX_LEVEL)
+	return out
+
+func get_ironwall_tower_ability_level(level_id: int, tower_id: int, ability_id: String) -> int:
+	if not IronwallAbilities.has_id(ability_id):
+		return 0
+	return int(get_ironwall_tower_abilities(level_id, tower_id).get(ability_id, 0))
+
+## Next-level cost in coins, or -1 when already maxed / unknown id.
+func get_ironwall_tower_ability_cost(level_id: int, tower_id: int, ability_id: String) -> int:
+	if not IronwallAbilities.has_id(ability_id):
+		return -1
+	var current: int = get_ironwall_tower_ability_level(level_id, tower_id, ability_id)
+	return IronwallAbilities.cost_for_next_level(current)
+
+## Buys or upgrades one ability on one tower using the coin wallet. Returns
+## {ok, reason ("coins"/"max"/"invalid"/""), cost, level, ability_id}.
+func purchase_ironwall_tower_ability(level_id: int, tower_id: int, ability_id: String) -> Dictionary:
+	var result := {
+		"ok": false,
+		"reason": "invalid",
+		"cost": 0,
+		"level": 0,
+		"ability_id": ability_id,
+	}
+	if get_ironwall_level(level_id) == null or not IronwallAbilities.has_id(ability_id):
+		return result
+	var levels := get_ironwall_tower_abilities(level_id, tower_id)
+	var current: int = int(levels.get(ability_id, 0))
+	result["level"] = current
+	var cost: int = IronwallAbilities.cost_for_next_level(current)
+	result["cost"] = cost
+	if cost < 0:
+		result["reason"] = "max"
+		return result
+	if _coins < cost:
+		result["reason"] = "coins"
+		return result
+	var section := get_extra_save(IRONWALL_EXTRA_KEY)
+	var table := {}
+	var table_value: Variant = section.get("tower_abilities", {})
+	if typeof(table_value) == TYPE_DICTIONARY:
+		table = (table_value as Dictionary).duplicate(true)
+	var old_table := table.duplicate(true)
+	levels[ability_id] = current + 1
+	table[_ironwall_ability_key(level_id, tower_id)] = levels
+	section["tower_abilities"] = table
+	set_extra_save(IRONWALL_EXTRA_KEY, section)
+	if not spend_coins(cost):
+		# Defensive rollback (the balance was checked above, so only a
+		# concurrent wallet change could reach this).
+		section["tower_abilities"] = old_table
+		set_extra_save(IRONWALL_EXTRA_KEY, section)
+		result["reason"] = "coins"
+		return result
+	result["ok"] = true
+	result["reason"] = ""
+	result["level"] = current + 1
 	return result
 
 static func _blank_entry() -> Dictionary:

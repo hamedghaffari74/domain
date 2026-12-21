@@ -9,6 +9,9 @@ extends Resource
 @export var base_capacity: int = 20
 ## Soldiers produced per second by owned towers.
 @export var production_rate: float = 1.0
+## Production is applied in steps of this many seconds. A shorter interval
+## fills soldiers smoothly one-by-one instead of adding several per second.
+@export var production_tick_interval: float = 1.0
 @export var player_start_soldiers: int = 15
 @export var enemy_start_soldiers: int = 15
 

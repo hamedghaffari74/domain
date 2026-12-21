@@ -6,6 +6,7 @@
 script = ExtResource("1")
 base_capacity = 100
 production_rate = 3.5
+production_tick_interval = 0.2
 player_start_soldiers = 15
 enemy_start_soldiers = 15
 area_per_capacity_bonus = 150.0

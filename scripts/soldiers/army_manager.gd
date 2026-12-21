@@ -138,6 +138,21 @@ func _on_dispatch_requested(source_id: int, target_id: int, owner_type: int, cou
 		"accum": 0.0,
 	})
 
+## Ironwall Reinforce ability: marches `count` free soldiers from source to
+## target without taking any from the source tower's garrison. Stops early if
+## the source tower is lost while the queue is still spawning.
+func queue_free_dispatch(source_id: int, target_id: int, owner_type: int, count: int) -> void:
+	if count <= 0:
+		return
+	_queues.append({
+		"source_id": source_id,
+		"target_id": target_id,
+		"owner_type": owner_type,
+		"remaining": count,
+		"accum": 0.0,
+		"free": true,
+	})
+
 func _process(delta: float) -> void:
 	_process_spawn_queues(delta)
 	_update_render_batches()
@@ -158,7 +173,14 @@ func _process_spawn_queues(delta: float) -> void:
 				queue["remaining"] = 0
 				break
 			var visual: bool = bool(queue.get("visual", false)) or _visual_only
+			var is_free: bool = bool(queue.get("free", false))
 			if visual:
+				_spawn_soldier(source_id, target_id, source_owner)
+			elif is_free:
+				# Free ability troops never deduct from the source garrison.
+				if tower.owner_type != source_owner:
+					queue["remaining"] = 0
+					break
 				_spawn_soldier(source_id, target_id, source_owner)
 			else:
 				# Stop safely if the source was captured mid-dispatch or ran dry.
@@ -296,6 +318,7 @@ func get_snapshot() -> Dictionary:
 			"owner_type": int(queue.get("owner_type", 0)),
 			"remaining": int(queue.get("remaining", 0)),
 			"accum": float(queue.get("accum", 0.0)),
+			"free": bool(queue.get("free", false)),
 		})
 	var soldiers: Array = []
 	for soldier in _active:
@@ -337,6 +360,7 @@ func restore_snapshot(data: Dictionary) -> void:
 				"owner_type": int(q.get("owner_type", 0)),
 				"remaining": remaining,
 				"accum": float(q.get("accum", 0.0)),
+				"free": bool(q.get("free", false)),
 			})
 	var soldiers_value: Variant = data.get("soldiers", [])
 	if typeof(soldiers_value) == TYPE_ARRAY:

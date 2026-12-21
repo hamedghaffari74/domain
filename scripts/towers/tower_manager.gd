@@ -128,17 +128,21 @@ func add_soldiers_to_owner(owner_type: int, amount: int) -> int:
 func set_production_enabled(enabled: bool) -> void:
 	production_enabled = enabled
 
-## Advances production by one real second's worth. Public-ish so headless
-## tests can fast-forward production without waiting on the real Timer.
-func _on_production_tick() -> void:
+## Advances production by one tick's worth (the configured
+## production_tick_interval, 1.0s for the campaign config). Tests may pass an
+## explicit delta_seconds to fast-forward production deterministically.
+func _on_production_tick(delta_seconds: float = -1.0) -> void:
 	if not production_enabled:
 		return
+	var dt: float = delta_seconds
+	if dt <= 0.0:
+		dt = _production_timer.wait_time if _production_timer != null else 1.0
 	for tower in _towers:
 		if tower.owner_type == TowerData.Owner.NEUTRAL:
 			continue
 		if tower.soldier_count >= tower.max_capacity:
 			continue # Capacity enforcement: no production at/above max.
-		tower.production_accum += tower.production_rate
+		tower.production_accum += tower.production_rate * dt
 		var produced := int(floor(tower.production_accum))
 		if produced <= 0:
 			continue
@@ -147,6 +151,19 @@ func _on_production_tick() -> void:
 		if new_count != tower.soldier_count:
 			tower.soldier_count = new_count
 			soldier_count_changed.emit(tower.id, new_count)
+
+## Deals direct soldier damage to one tower (tower ability arrows). Never
+## captures the tower; returns the number of soldiers actually removed.
+func damage_tower(tower_id: int, amount: int) -> int:
+	if amount <= 0:
+		return 0
+	var tower = get_tower(tower_id)
+	if tower == null or tower.soldier_count <= 0:
+		return 0
+	var killed: int = mini(amount, tower.soldier_count)
+	tower.soldier_count -= killed
+	soldier_count_changed.emit(tower.id, tower.soldier_count)
+	return killed
 
 ## Royal Ballista Keep strike: removes up to `amount` soldiers from the
 ## non-friendly, not attacker-owned tower (enemy or, when `include_neutral`
@@ -291,12 +308,26 @@ func _capture_tower(tower, new_owner: int) -> void:
 func load_layout(layout: Resource) -> void:
 	if layout != null and layout.config != null:
 		config = layout.config
+	_configure_production_timer()
 	_towers = _build_towers_from_layout(layout)
 	_walls = []
 	if layout != null:
 		for wall in layout.walls:
 			if wall != null:
 				_walls.append(wall)
+
+## Each config can ask for smoother, shorter production ticks (Ironwall uses
+## 0.2s so towers fill one soldier at a time instead of +4 once a second).
+func _configure_production_timer() -> void:
+	if _production_timer == null:
+		return
+	var interval := 1.0
+	if config != null:
+		var value: Variant = config.get("production_tick_interval")
+		if typeof(value) == TYPE_FLOAT or typeof(value) == TYPE_INT:
+			interval = clampf(float(value), 0.05, 1.0)
+	_production_timer.wait_time = interval
+	_production_timer.start()
 
 func _build_towers_from_layout(layout: Resource) -> Array:
 	var list: Array = []

@@ -18,6 +18,8 @@ const DifficultyPresets := preload("res://scripts/core/difficulty.gd")
 const EnemyAIScript := preload("res://scripts/ai/enemy_ai.gd")
 const LevelLayoutScript := preload("res://scripts/levels/level_layout.gd")
 const RoyalBuildings := preload("res://scripts/campaign/royal_buildings.gd")
+const IronwallAbilities := preload("res://scripts/campaign/ironwall_abilities.gd")
+const TowerAbilityPanelScript := preload("res://scripts/ui/tower_ability_panel.gd")
 const TeamColors := preload("res://scripts/core/team_colors.gd")
 ## Every AI-controlled faction. ENEMY2 only appears in levels 7+; the two
 ## enemies are hostile to the player and to each other (free-for-all).
@@ -98,6 +100,11 @@ var _touch_points: Dictionary = {}
 var _multi_touch := false
 var _pinch_last_dist := 0.0
 var _pinch_last_mid := Vector2.ZERO
+## Ironwall per-tower abilities (Arrow Volley / Reinforce).
+var _tower_abilities: Dictionary = {}
+var _ability_timer: Timer = null
+var _ability_panel: PanelContainer = null
+var _ability_tower_id := -1
 ## Rewarded-ad attempt state (local defense-in-depth). Source of truth for
 ## "one reward per attempt" is RewardedAdsManager, but we also guard locally.
 var _ad_attempt_id := ""
@@ -339,9 +346,14 @@ func _spawn_tower_views() -> void:
 # --- Player input: drag from owned tower to any other tower -------------
 
 func _handle_map_tap(screen_position: Vector2) -> void:
+	_hide_tower_ability_panel()
 	var tower_id := _tower_at_screen(screen_position)
 	if tower_id != -1:
-		_show_tower_tooltip(tower_id)
+		var tapped = _tower_manager.get_tower(tower_id)
+		if _is_tower_abilities_enabled() and tapped != null and tapped.owner_type == TowerData.Owner.PLAYER:
+			_show_tower_ability_panel(tower_id)
+		else:
+			_show_tower_tooltip(tower_id)
 		return
 	var heroes: Array = _city.get_royal_showcase_buildings()
 	var best_entry: Dictionary = {}
@@ -474,6 +486,218 @@ func _show_royal_building_tooltip(entry: Dictionary) -> void:
 	var anchor := _camera.unproject_position(wp + Vector3(0.0, float(entry.get("height", 2.5)), 0.0))
 	_hud.show_map_tooltip(anchor, "%s — Lv %d" % [RoyalBuildings.display_name(id), lvl], lines, RoyalBuildings.get_accent(id))
 
+# --- Ironwall tower abilities (Arrow Volley / Reinforce) ------------------
+
+func _is_tower_abilities_enabled() -> bool:
+	return _ironwall_mode and not _mp_active
+
+func _setup_ironwall_tower_abilities() -> void:
+	if not _is_tower_abilities_enabled():
+		return
+	_tower_abilities.clear()
+	for tower in _tower_manager.get_towers():
+		_tower_abilities[int(tower.id)] = CampaignManager.get_ironwall_tower_abilities(_level_id, int(tower.id))
+		_apply_tower_ability_visual(int(tower.id))
+	if _ability_timer == null:
+		_ability_timer = Timer.new()
+		_ability_timer.name = "TowerAbilityTimer"
+		_ability_timer.wait_time = IronwallAbilities.TICK_INTERVAL
+		_ability_timer.autostart = true
+		add_child(_ability_timer)
+		_ability_timer.timeout.connect(_on_tower_ability_tick)
+	if _ability_panel == null:
+		_ability_panel = TowerAbilityPanelScript.new()
+		_ability_panel.name = "TowerAbilityPanel"
+		_hud.add_child(_ability_panel)
+		_ability_panel.purchase_requested.connect(_on_tower_ability_purchase)
+		_ability_panel.closed.connect(_hide_tower_ability_panel)
+
+func _apply_tower_ability_visual(tower_id: int) -> void:
+	var levels: Dictionary = _tower_abilities.get(tower_id, {})
+	var volley: int = int(levels.get(IronwallAbilities.ID_VOLLY, 0))
+	var reinforce: int = int(levels.get(IronwallAbilities.ID_REINFORCE, 0))
+	var tower = _tower_manager.get_tower(tower_id)
+	var active: bool = tower != null and tower.owner_type == TowerData.Owner.PLAYER and _is_tower_abilities_enabled()
+	var view = _tower_views.get(tower_id, null)
+	if view != null and view.has_method("set_ability_levels"):
+		view.set_ability_levels(volley if active else 0, reinforce if active else 0)
+
+func _show_tower_ability_panel(tower_id: int, feedback: String = "") -> void:
+	if not _is_tower_abilities_enabled() or _ability_panel == null:
+		return
+	var tower = _tower_manager.get_tower(tower_id)
+	if tower == null or tower.owner_type != TowerData.Owner.PLAYER:
+		_hide_tower_ability_panel()
+		return
+	_hide_tower_ability_panel()
+	_ability_tower_id = tower_id
+	_hud.hide_map_tooltip()
+	var view = _tower_views.get(tower_id, null)
+	if view != null:
+		view.set_highlight(true, Color(1.0, 0.86, 0.38))
+	var anchor: Vector2 = _camera.unproject_position(tower.world_position + Vector3(0.0, 5.0, 0.0))
+	var tower_screen: Vector2 = _camera.unproject_position(tower.world_position + Vector3(0.0, 0.9, 0.0))
+	var title := "%s — Yours" % _tower_role_title(int(tower.role))
+	var subtitle := "Garrison %d / %d   •   %.2f/s" % [int(tower.soldier_count), int(tower.max_capacity), float(tower.production_rate)]
+	_ability_panel.call("show_tower", _level_id, tower_id, title, subtitle, CampaignManager.get_coins(), anchor, tower_screen, get_viewport().get_visible_rect().size, feedback)
+
+func _hide_tower_ability_panel() -> void:
+	if _ability_tower_id != -1:
+		var view = _tower_views.get(_ability_tower_id, null)
+		if view != null and _drag_source != _ability_tower_id:
+			view.set_highlight(false)
+		_ability_tower_id = -1
+	if _ability_panel != null:
+		_ability_panel.call("hide_panel")
+
+func _on_tower_ability_purchase(tower_id: int, ability_id: String) -> void:
+	if not _is_tower_abilities_enabled() or _game_over:
+		return
+	var tower = _tower_manager.get_tower(tower_id)
+	if tower == null or tower.owner_type != TowerData.Owner.PLAYER:
+		_hide_tower_ability_panel()
+		return
+	var result: Dictionary = CampaignManager.purchase_ironwall_tower_ability(_level_id, tower_id, ability_id)
+	if bool(result.get("ok", false)):
+		_tower_abilities[tower_id] = CampaignManager.get_ironwall_tower_abilities(_level_id, tower_id)
+		_apply_tower_ability_visual(tower_id)
+		AudioManager.play_ui(&"confirm")
+		var lvl: int = int(result.get("level", 1))
+		var ability_name: String = IronwallAbilities.display_name(ability_id)
+		_show_tower_ability_panel(tower_id, "%s is now Lv %d / %d" % [ability_name, lvl, IronwallAbilities.MAX_LEVEL])
+		_spawn_floating_text(tower.world_position + Vector3(0.0, 4.4, 0.0), "%s Lv %d" % [ability_name, lvl], IronwallAbilities.get_accent(ability_id), 0.0052)
+	else:
+		AudioManager.play_ui(&"error")
+		if _ability_panel != null and _ability_panel.visible:
+			var reason: String = str(result.get("reason", "invalid"))
+			if reason == "coins":
+				_ability_panel.call("show_message", "Not enough coins (need %d)." % int(result.get("cost", 0)), true)
+			elif reason == "max":
+				_ability_panel.call("show_message", "Already at max level.", true)
+			else:
+				_ability_panel.call("show_message", "Cannot upgrade this tower.", true)
+
+func _on_tower_ability_tick() -> void:
+	if _game_over or _mp_active or not _ironwall_mode:
+		return
+	for tower in _tower_manager.get_towers():
+		if tower.owner_type != TowerData.Owner.PLAYER or tower.soldier_count <= 0:
+			continue
+		var levels: Dictionary = _tower_abilities.get(int(tower.id), {})
+		var volley: int = int(levels.get(IronwallAbilities.ID_VOLLY, 0))
+		if volley > 0:
+			_fire_tower_ability_volley(tower, volley)
+		var reinforce: int = int(levels.get(IronwallAbilities.ID_REINFORCE, 0))
+		if reinforce > 0:
+			_fire_tower_ability_reinforce(tower, reinforce)
+
+func _fire_tower_ability_volley(source, level: int) -> void:
+	var arrows: int = IronwallAbilities.arrows_for_level(level)
+	if arrows <= 0:
+		return
+	var targets: Array = []
+	for tower in _tower_manager.get_towers():
+		if tower.owner_type != TowerData.Owner.PLAYER and int(tower.soldier_count) > 0:
+			targets.append(tower)
+	if targets.is_empty():
+		return
+	targets.sort_custom(func(a, b) -> bool:
+		if int(a.soldier_count) == int(b.soldier_count):
+			return int(a.id) < int(b.id)
+		return int(a.soldier_count) > int(b.soldier_count)
+	)
+	var any_hit := false
+	var accent: Color = IronwallAbilities.get_accent(IronwallAbilities.ID_VOLLY)
+	for i in arrows:
+		var target = targets[i % targets.size()]
+		if int(target.soldier_count) <= 0:
+			continue
+		var spread: float = 0.0
+		if arrows > 1:
+			spread = lerpf(-0.5, 0.5, float(i) / float(arrows - 1)) * 0.9
+		var from_pos: Vector3 = source.world_position + Vector3(spread, 4.25, 0.0)
+		var to_pos: Vector3 = target.world_position + Vector3(0.0, 2.55, 0.0)
+		_spawn_ability_arrow(from_pos, to_pos, i, accent)
+		var killed: int = int(_tower_manager.damage_tower(int(target.id), IronwallAbilities.ARROW_DAMAGE))
+		if killed > 0:
+			any_hit = true
+			var view = _tower_views.get(int(target.id), null)
+			if view != null and view.has_method("flash_combat"):
+				view.flash_combat()
+			_spawn_floating_text(target.world_position + Vector3(0.0, 2.75, 0.0), "-%d" % killed, Color(1.0, 0.72, 0.32), 0.0052)
+	if any_hit:
+		AudioManager.play_sfx(&"combat")
+
+func _fire_tower_ability_reinforce(source, level: int) -> void:
+	var count: int = IronwallAbilities.troops_for_level(level)
+	if count <= 0:
+		return
+	var target = _find_reinforce_target(source)
+	if target == null:
+		return
+	_army_manager.queue_free_dispatch(int(source.id), int(target.id), TowerData.Owner.PLAYER, count)
+
+## Weakest reachable friendly tower other than source (ties -> nearest).
+func _find_reinforce_target(source):
+	var best = null
+	var best_count := 999999999
+	var best_dist := INF
+	for tower in _tower_manager.get_towers():
+		if int(tower.id) == int(source.id) or tower.owner_type != TowerData.Owner.PLAYER:
+			continue
+		if _tower_manager.is_route_blocked(source.world_position, tower.world_position):
+			continue
+		var count: int = int(tower.soldier_count)
+		var dist: float = source.world_position.distance_to(tower.world_position)
+		if count < best_count or (count == best_count and dist < best_dist):
+			best = tower
+			best_count = count
+			best_dist = dist
+	return best
+
+func _spawn_ability_arrow(from_pos: Vector3, to_pos: Vector3, index: int, color: Color) -> void:
+	var dir: Vector3 = to_pos - from_pos
+	var length: float = dir.length()
+	if length < 0.05:
+		return
+	var root := Node3D.new()
+	root.name = "AbilityArrow"
+	root.add_to_group("ability_arrows")
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color.lightened(0.12)
+	mat.roughness = 0.35
+	mat.emission_enabled = true
+	mat.emission = color
+	mat.emission_energy_multiplier = 2.2
+	var shaft_mesh := BoxMesh.new()
+	shaft_mesh.size = Vector3(0.16, 0.16, 0.86)
+	var shaft := MeshInstance3D.new()
+	shaft.mesh = shaft_mesh
+	shaft.material_override = mat
+	shaft.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(shaft)
+	var head_mesh := CylinderMesh.new()
+	head_mesh.top_radius = 0.015
+	head_mesh.bottom_radius = 0.22
+	head_mesh.height = 0.36
+	head_mesh.radial_segments = 6
+	var head := MeshInstance3D.new()
+	head.mesh = head_mesh
+	head.material_override = mat
+	head.rotation = Vector3(-PI * 0.5, 0.0, 0.0)
+	head.position = Vector3(0.0, 0.0, -0.58)
+	head.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(head)
+	root.transform = Transform3D(Basis.looking_at(dir.normalized(), Vector3.UP), from_pos)
+	add_child(root)
+	var duration: float = clampf(length / 42.0, 0.18, 0.42)
+	var delay: float = float(index) * 0.035
+	var tween := create_tween()
+	if delay > 0.0:
+		tween.tween_interval(delay)
+	tween.tween_property(root, "position", to_pos, duration).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tween.tween_callback(root.queue_free)
+
 func _unhandled_input(event: InputEvent) -> void:
 	if _game_over:
 		return
@@ -484,6 +708,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		_handle_screen_drag(event as InputEventScreenDrag)
 		return
 	if event is InputEventMagnifyGesture:
+		_hide_tower_ability_panel()
 		_camera.zoom_at_screen((event as InputEventMagnifyGesture).factor, event.position)
 		return
 	if event is InputEventMouseButton:
@@ -503,10 +728,12 @@ func _handle_mouse_button(event: InputEventMouseButton) -> void:
 	match event.button_index:
 		MOUSE_BUTTON_WHEEL_UP:
 			if event.pressed and not _multi_touch:
+				_hide_tower_ability_panel()
 				_camera.zoom_wheel(1.0, pos)
 			return
 		MOUSE_BUTTON_WHEEL_DOWN:
 			if event.pressed and not _multi_touch:
+				_hide_tower_ability_panel()
 				_camera.zoom_wheel(-1.0, pos)
 			return
 		MOUSE_BUTTON_LEFT:
@@ -520,6 +747,7 @@ func _handle_mouse_button(event: InputEventMouseButton) -> void:
 				_panning = false
 				_pan_button = MOUSE_BUTTON_LEFT
 				_hud.hide_map_tooltip()
+				_hide_tower_ability_panel()
 				_begin_drag(pos)
 			else:
 				if not _left_press_active:
@@ -550,6 +778,7 @@ func _handle_mouse_button(event: InputEventMouseButton) -> void:
 				_pan_button = event.button_index
 				_pan_grab_world = _camera.ground_at_screen(pos)
 				_hud.hide_map_tooltip()
+				_hide_tower_ability_panel()
 			elif _panning and _pan_button == event.button_index:
 				_panning = false
 				_pan_button = 0
@@ -586,6 +815,7 @@ func _handle_screen_touch(event: InputEventScreenTouch) -> void:
 				_panning = false
 				_pan_button = 0
 				_hud.hide_map_tooltip()
+				_hide_tower_ability_panel()
 			_reset_pinch_metrics()
 	else:
 		_touch_points.erase(event.index)
@@ -669,6 +899,7 @@ func _on_zoom_reset_pressed() -> void:
 func _on_camera_zoom_changed(zoom_value: float, min_zoom: float, max_zoom: float) -> void:
 	_hud.set_zoom_state(zoom_value, min_zoom, max_zoom)
 	_hud.hide_map_tooltip()
+	_hide_tower_ability_panel()
 
 func _begin_drag(screen_position: Vector2) -> void:
 	var tower_id := _tower_at_screen(screen_position)
@@ -800,6 +1031,10 @@ func _on_tower_captured(tower_id: int, new_owner: int) -> void:
 	var view = _tower_views.get(tower_id, null)
 	if view != null:
 		view.update_ownership(new_owner, true)
+	if _ironwall_mode and not _mp_active:
+		_apply_tower_ability_visual(tower_id)
+		if _ability_tower_id == tower_id and new_owner != TowerData.Owner.PLAYER:
+			_hide_tower_ability_panel()
 	if new_owner == TowerData.Owner.PLAYER:
 		_player_captures += 1
 		_tutorial.notify_event("capture")
@@ -1465,6 +1700,7 @@ func _setup_ironwall_siege() -> void:
 	for ai in _ais:
 		if ai.has_method("setup_siege"):
 			ai.setup_siege(max_layer)
+	_setup_ironwall_tower_abilities()
 	_update_ironwall_hud()
 	set_process(true)
 
@@ -1751,6 +1987,9 @@ func _show_result(victory: bool, crown_defeat_reason: String = "") -> void:
 	_game_over = true
 	if _royal_strike_timer != null:
 		_royal_strike_timer.stop()
+	if _ability_timer != null:
+		_ability_timer.stop()
+	_hide_tower_ability_panel()
 	# Music fades out under the result jingle; Retry restarts the gameplay
 	# track and Continue/Back return to the menu track.
 	AudioManager.stop_music(0.8)

@@ -50,9 +50,16 @@ var _relic_root: Node3D = null
 var _relic_mat: StandardMaterial3D = null
 var _relic_role := 0
 var _relic_base_y := 5.05
+## Ironwall Siege tower abilities: side badges for Arrow Volley / Reinforce.
+var _ability_root: Node3D = null
+var _volley_marker: Node3D = null
+var _reinforce_marker: Node3D = null
+var _volley_mat: StandardMaterial3D = null
+var _reinforce_mat: StandardMaterial3D = null
 var _flash_tween: Tween = null
 const CROWN_BASE_Y := 5.15
 const GATE_MARKER_Y := 5.25
+const ABILITY_MARKER_Y := 4.25
 
 ## Classic-tower trim palette (baked as vertex colors into one shared mesh).
 const TRIM_STONE_LIGHT := Color(0.70, 0.67, 0.61)
@@ -376,7 +383,7 @@ func _set_model(id: String) -> bool:
 		_skin_root = TowerSkins.build(wanted, _skin_mats)
 		add_child(_skin_root)
 		_skin_spin = _skin_root.get_node_or_null("Spin") as Node3D
-	set_process(_skin_spin != null or _crown_active)
+	set_process(_skin_spin != null or _crown_active or _gate_root != null or _relic_root != null or (_ability_root != null and _ability_root.visible))
 	return true
 
 func _color_skin(body_color: Color, accent: Color, texture: Texture2D, animated: bool) -> void:
@@ -409,7 +416,7 @@ func set_crown(on: bool, tint: Color = Color(1.0, 0.78, 0.22)) -> void:
 		_apply_crown_tint()
 	if _crown_root != null:
 		_crown_root.visible = on
-	set_process(_skin_spin != null or _crown_active or _gate_root != null)
+	set_process(_skin_spin != null or _crown_active or _gate_root != null or _relic_root != null or (_ability_root != null and _ability_root.visible))
 
 func _apply_crown_tint() -> void:
 	if _crown_mat == null:
@@ -625,6 +632,114 @@ func _ensure_relic_marker(role: int) -> void:
 		halo_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_relic_root.add_child(halo_node)
 
+## Ironwall Siege: shows small glowing side badges for tower abilities bought
+## on this tower (left: red arrow for Arrow Volley, right: blue cross for
+## Reinforce). Pass 0 for a mode to hide that badge.
+func set_ability_levels(volley_level: int, reinforce_level: int) -> void:
+	var volley: int = clampi(volley_level, 0, 5)
+	var reinforce: int = clampi(reinforce_level, 0, 5)
+	if volley <= 0 and reinforce <= 0:
+		if _ability_root != null:
+			_ability_root.visible = false
+		set_process(_skin_spin != null or _crown_active or _gate_root != null or _relic_root != null or (_ability_root != null and _ability_root.visible))
+		return
+	_ensure_ability_markers()
+	_ability_root.visible = true
+	if _volley_marker != null:
+		_volley_marker.visible = volley > 0
+		if volley > 0:
+			_volley_marker.scale = Vector3.ONE * (0.95 + 0.065 * float(volley))
+		if _volley_mat != null:
+			_volley_mat.emission_energy_multiplier = 1.0 + 0.2 * float(volley)
+	if _reinforce_marker != null:
+		_reinforce_marker.visible = reinforce > 0
+		if reinforce > 0:
+			_reinforce_marker.scale = Vector3.ONE * (0.95 + 0.065 * float(reinforce))
+		if _reinforce_mat != null:
+			_reinforce_mat.emission_energy_multiplier = 1.0 + 0.2 * float(reinforce)
+	set_process(true)
+
+func _make_ability_mat(color: Color) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.roughness = 0.38
+	mat.metallic = 0.2
+	mat.emission_enabled = true
+	mat.emission = color
+	mat.emission_energy_multiplier = 1.1
+	return mat
+
+func _ensure_ability_markers() -> void:
+	if _ability_root != null:
+		return
+	_ability_root = Node3D.new()
+	_ability_root.name = "AbilityMarkers"
+	_ability_root.position = Vector3(0.0, ABILITY_MARKER_Y, 0.0)
+	add_child(_ability_root)
+	# Arrow Volley badge: little glowing arrow on the left shoulder.
+	_volley_marker = Node3D.new()
+	_volley_marker.name = "VolleyBadge"
+	_volley_marker.position = Vector3(-1.22, 0.0, 0.12)
+	_ability_root.add_child(_volley_marker)
+	_volley_mat = _make_ability_mat(Color(1.0, 0.42, 0.24))
+	var shaft_mesh := CylinderMesh.new()
+	shaft_mesh.top_radius = 0.07
+	shaft_mesh.bottom_radius = 0.07
+	shaft_mesh.height = 0.5
+	shaft_mesh.radial_segments = 6
+	shaft_mesh.rings = 1
+	var shaft := MeshInstance3D.new()
+	shaft.mesh = shaft_mesh
+	shaft.material_override = _volley_mat
+	shaft.position = Vector3(0.0, -0.08, 0.0)
+	shaft.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_volley_marker.add_child(shaft)
+	var head_mesh := CylinderMesh.new()
+	head_mesh.top_radius = 0.015
+	head_mesh.bottom_radius = 0.17
+	head_mesh.height = 0.32
+	head_mesh.radial_segments = 8
+	head_mesh.rings = 1
+	var head := MeshInstance3D.new()
+	head.mesh = head_mesh
+	head.material_override = _volley_mat
+	head.position = Vector3(0.0, 0.38, 0.0)
+	head.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_volley_marker.add_child(head)
+	for side in [-1.0, 1.0]:
+		var fin_mesh := BoxMesh.new()
+		fin_mesh.size = Vector3(0.2, 0.1, 0.06)
+		var fin := MeshInstance3D.new()
+		fin.mesh = fin_mesh
+		fin.material_override = _volley_mat
+		fin.position = Vector3(side * 0.11, -0.28, 0.0)
+		fin.rotation = Vector3(0.0, 0.0, side * 0.5)
+		fin.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_volley_marker.add_child(fin)
+	# Reinforce badge: glowing blue plus cross on the right shoulder.
+	_reinforce_marker = Node3D.new()
+	_reinforce_marker.name = "ReinforceBadge"
+	_reinforce_marker.position = Vector3(1.22, 0.0, 0.12)
+	_ability_root.add_child(_reinforce_marker)
+	_reinforce_mat = _make_ability_mat(Color(0.32, 0.76, 1.0))
+	var h_mesh := BoxMesh.new()
+	h_mesh.size = Vector3(0.52, 0.16, 0.16)
+	var h_bar := MeshInstance3D.new()
+	h_bar.mesh = h_mesh
+	h_bar.material_override = _reinforce_mat
+	h_bar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_reinforce_marker.add_child(h_bar)
+	var v_mesh := BoxMesh.new()
+	v_mesh.size = Vector3(0.16, 0.52, 0.16)
+	var v_bar := MeshInstance3D.new()
+	v_bar.mesh = v_mesh
+	v_bar.material_override = _reinforce_mat
+	v_bar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_reinforce_marker.add_child(v_bar)
+	_volley_marker.visible = false
+	_reinforce_marker.visible = false
+	_ability_root.visible = false
+
 ## Only runs while a model with a "Spin" node (gems, light beams) is shown
 ## or while a floating objective marker is active.
 func _process(delta: float) -> void:
@@ -641,6 +756,12 @@ func _process(delta: float) -> void:
 		_relic_root.position.y = _relic_base_y + sin(Time.get_ticks_msec() * 0.004 + 2.1) * 0.12
 		if _relic_mat != null:
 			_relic_mat.emission_energy_multiplier = 1.2 + 0.45 * sin(Time.get_ticks_msec() * 0.005)
+	if _ability_root != null and _ability_root.visible:
+		_ability_root.position.y = ABILITY_MARKER_Y + sin(Time.get_ticks_msec() * 0.0042 + 0.7) * 0.07
+		if _volley_marker != null and _volley_marker.visible:
+			_volley_marker.rotation.y += delta * 1.15
+		if _reinforce_marker != null and _reinforce_marker.visible:
+			_reinforce_marker.rotation.y -= delta * 0.95
 
 func color_for_owner(owner_type: int) -> Color:
 	return TeamColors.for_owner(owner_type)
