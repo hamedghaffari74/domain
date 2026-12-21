@@ -644,11 +644,12 @@ func _fire_tower_ability_reinforce(source, level: int) -> void:
 	if count <= 0:
 		return
 	# Do not pour infinite free troops into an already saturated battlefield;
-	# normal queues drain as soldiers arrive, keeping phone load bounded.
+	# this budget is below the direct-player reserve so manual dispatches
+	# always have free slots and Reinforce never queues behind itself forever.
 	var active_now: int = int(_army_manager.get_active_soldier_count())
 	var free_pending: int = int(_army_manager.get_free_queued_soldier_count())
-	var active_limit: int = int(_army_manager.get_active_limit())
-	if active_now + free_pending >= active_limit + 20:
+	var background_limit: int = int(_army_manager.get_background_active_limit())
+	if active_now + free_pending >= background_limit + 20:
 		return
 	var target = _find_reinforce_target(source)
 	if target == null:

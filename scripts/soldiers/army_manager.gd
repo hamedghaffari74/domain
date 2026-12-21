@@ -27,6 +27,13 @@ const RENDER_OWNERS: Array[int] = [
 ]
 ## Hard cap on moving soldier entities; keeps phones smooth in huge battles.
 const ACTIVE_SOLDIERS_HARD_LIMIT := 160
+## Slots kept free for direct player dispatches while background streams
+## (enemy AI waves, free Reinforce troops) are saturated. Manual orders never
+## wait behind minutes of automatic queue backlog.
+const BACKGROUND_PRIORITY_RESERVE := 48
+const PRIORITY_PLAYER := 0
+const PRIORITY_BACKGROUND := 1
+const PRIORITY_FREE := 2
 ## Maximum overflow arrivals resolved per frame when migrating an old snapshot.
 const OVERFLOW_ARRIVALS_PER_FRAME := 24
 
@@ -116,6 +123,8 @@ func set_visual_only(enabled: bool) -> void:
 	_visual_only = enabled
 
 ## Called on the online guest from a host relayed "dispatch" event.
+## Visual-only queues use the top priority so a guest always sees every
+## relayed dispatch immediately even when many soldiers are already moving.
 func queue_visual_dispatch(source_id: int, target_id: int, owner_type: int, count: int) -> void:
 	if count <= 0:
 		return
@@ -126,6 +135,7 @@ func queue_visual_dispatch(source_id: int, target_id: int, owner_type: int, coun
 		"remaining": count,
 		"accum": 0.0,
 		"visual": true,
+		"priority": PRIORITY_PLAYER,
 	})
 
 ## Applies the level config's march speed / spawn cadence to every soldier
@@ -150,11 +160,13 @@ func _on_dispatch_requested(source_id: int, target_id: int, owner_type: int, cou
 		"owner_type": owner_type,
 		"remaining": count,
 		"accum": 0.0,
+		"priority": PRIORITY_PLAYER if owner_type == TowerData.Owner.PLAYER else PRIORITY_BACKGROUND,
 	})
 
 ## Ironwall Reinforce ability: marches `count` free soldiers from source to
 ## target without taking any from the source tower's garrison. Stops early if
-## the source tower is lost while the queue is still spawning.
+## the source tower is lost while the queue is still spawning. Low priority:
+## free reinforcements never delay direct player orders.
 func queue_free_dispatch(source_id: int, target_id: int, owner_type: int, count: int) -> void:
 	if count <= 0:
 		return
@@ -165,10 +177,17 @@ func queue_free_dispatch(source_id: int, target_id: int, owner_type: int, count:
 		"remaining": count,
 		"accum": 0.0,
 		"free": true,
+		"priority": PRIORITY_FREE,
 	})
 
 func _active_limit() -> int:
 	return clampi(max_active_soldiers, 16, ACTIVE_SOLDIERS_HARD_LIMIT)
+
+## Active-soldier budget for background streams (AI + free reinforcements).
+## Direct player dispatches may still use the remaining reserved slots.
+func get_background_active_limit() -> int:
+	var limit: int = _active_limit()
+	return maxi(8, limit - mini(BACKGROUND_PRIORITY_RESERVE, limit - 8))
 
 func _process(delta: float) -> void:
 	_process_spawn_queues(delta)
@@ -177,14 +196,19 @@ func _process(delta: float) -> void:
 
 func _process_spawn_queues(delta: float) -> void:
 	var limit: int = _active_limit()
+	var background_limit: int = get_background_active_limit()
 	var i := 0
 	while i < _queues.size():
 		var queue: Dictionary = _queues[i]
+		var priority: int = int(queue.get("priority", PRIORITY_BACKGROUND))
+		var allowed_active: int = limit if priority == PRIORITY_PLAYER else background_limit
 		var acc: float = float(queue.get("accum", 0.0)) + delta
 		while acc >= spawn_interval and int(queue["remaining"]) > 0:
-			if _active.size() >= limit:
-				# Battlefield is at the safe moving-soldier cap: keep one ready
-				# spawn banked and wait for arrivals to free slots.
+			if _active.size() >= allowed_active:
+				# This queue's budget is full. Background queues stop at the
+				# lower background budget, leaving reserved slots for direct
+				# player dispatches so manual orders never wait minutes behind
+				# AI/free troop streams.
 				acc = spawn_interval
 				break
 			acc -= spawn_interval
@@ -217,7 +241,7 @@ func _process_spawn_queues(delta: float) -> void:
 					break
 				_spawn_soldier(source_id, target_id, taken_owner)
 			queue["remaining"] = int(queue["remaining"]) - 1
-			if _active.size() >= limit:
+			if _active.size() >= allowed_active:
 				acc = spawn_interval
 				break
 		queue["accum"] = minf(acc, spawn_interval)
@@ -417,13 +441,24 @@ func restore_snapshot(data: Dictionary) -> void:
 			var remaining: int = int(q.get("remaining", 0))
 			if remaining <= 0:
 				continue
+			var restored_free: bool = bool(q.get("free", false))
+			var restored_visual: bool = bool(q.get("visual", false))
+			var restored_owner: int = int(q.get("owner_type", 0))
+			var restored_priority: int = PRIORITY_BACKGROUND
+			if restored_free:
+				restored_priority = PRIORITY_FREE
+			elif restored_visual:
+				restored_priority = PRIORITY_PLAYER
+			elif restored_owner == TowerData.Owner.PLAYER:
+				restored_priority = PRIORITY_PLAYER
 			_queues.append({
 				"source_id": int(q.get("source_id", -1)),
 				"target_id": int(q.get("target_id", -1)),
-				"owner_type": int(q.get("owner_type", 0)),
+				"owner_type": restored_owner,
 				"remaining": remaining,
 				"accum": float(q.get("accum", 0.0)),
-				"free": bool(q.get("free", false)),
+				"free": restored_free,
+				"priority": restored_priority,
 			})
 	var limit: int = _active_limit()
 	var soldiers_value: Variant = data.get("soldiers", [])
