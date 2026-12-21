@@ -201,8 +201,8 @@ func show_ironwall_siege(layer_names: Array, hold_seconds: float) -> void:
 	_tint_ironwall_bar(Color(1.0, 0.82, 0.32))
 
 ## Ironwall Siege state: hold timer/status + per-layer chips.
-## layer_states: Array of int per layer: 0 neutral, 1 player only, 2 enemy only,
-## 3 contested (both sides hold a gate in that layer).
+## layer_states: per-layer bitmask — 1 player, 2 ENEMY, 4 rival ENEMY2
+## (e.g. 0 neutral, 3 player+enemy, 5 enemy+rival, 7 all three).
 func set_ironwall_state(status: String, held: float, total: float, color: Color, layer_states: Array) -> void:
 	_ironwall_status_label.text = status
 	_ironwall_status_label.add_theme_color_override("font_color", color)
@@ -215,28 +215,52 @@ func set_ironwall_state(status: String, held: float, total: float, color: Color,
 	_ironwall_layer_cache = layer_states.duplicate()
 	var player_col := TeamColors.for_owner(1)
 	var enemy_col := TeamColors.for_owner(2)
+	var rival_col := TeamColors.for_owner(3)
 	for i in mini(_ironwall_chips.size(), layer_states.size()):
 		var state: int = int(layer_states[i])
 		var chip: Dictionary = _ironwall_chips[i]
 		var style: StyleBoxFlat = chip["style"]
 		var label: Label = chip["label"]
+		var fill := Color(0.19, 0.2, 0.23, 0.94)
+		var edge := Color(0.44, 0.45, 0.48, 0.9)
+		var text_col := Color(0.78, 0.79, 0.82)
 		match state:
 			1:
-				style.bg_color = Color(player_col.r * 0.42, player_col.g * 0.42, player_col.b * 0.42, 0.96)
-				style.border_color = player_col.lightened(0.22)
-				label.add_theme_color_override("font_color", Color(1.0, 0.96, 0.88))
+				fill = player_col
+				edge = player_col.lightened(0.22)
+				text_col = Color(1.0, 0.96, 0.88)
 			2:
-				style.bg_color = Color(enemy_col.r * 0.42, enemy_col.g * 0.42, enemy_col.b * 0.42, 0.96)
-				style.border_color = enemy_col.lightened(0.25)
-				label.add_theme_color_override("font_color", Color(1.0, 0.96, 0.92))
+				fill = enemy_col
+				edge = enemy_col.lightened(0.25)
+				text_col = Color(1.0, 0.96, 0.92)
+			4:
+				fill = rival_col
+				edge = rival_col.lightened(0.28)
+				text_col = Color(1.0, 0.95, 1.0)
 			3:
-				style.bg_color = Color(0.34, 0.27, 0.13, 0.96)
-				style.border_color = Color(1.0, 0.8, 0.36)
-				label.add_theme_color_override("font_color", Color(1.0, 0.93, 0.7))
-			_:
-				style.bg_color = Color(0.19, 0.2, 0.23, 0.94)
-				style.border_color = Color(0.44, 0.45, 0.48, 0.9)
-				label.add_theme_color_override("font_color", Color(0.78, 0.79, 0.82))
+				fill = Color(0.82, 0.56, 0.22)
+				edge = Color(1.0, 0.8, 0.36)
+				text_col = Color(1.0, 0.95, 0.82)
+			5:
+				fill = enemy_col.lerp(rival_col, 0.5)
+				edge = fill.lightened(0.3)
+				text_col = Color(1.0, 0.95, 1.0)
+			6:
+				fill = player_col.lerp(rival_col, 0.5)
+				edge = fill.lightened(0.3)
+				text_col = Color(1.0, 0.95, 0.96)
+			7:
+				fill = Color(0.62, 0.46, 0.42)
+				edge = Color(1.0, 0.9, 0.72)
+				text_col = Color(1.0, 0.97, 0.9)
+		if state != 0:
+			style.bg_color = Color(fill.r * 0.42, fill.g * 0.42, fill.b * 0.42, 0.96)
+			style.border_color = edge
+			label.add_theme_color_override("font_color", text_col)
+		else:
+			style.bg_color = fill
+			style.border_color = edge
+			label.add_theme_color_override("font_color", text_col)
 		chip["panel"].queue_redraw()
 
 ## Ironwall Siege: show the collapsed Royal Bonus button in the empty strip

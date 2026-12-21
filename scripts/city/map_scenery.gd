@@ -13,6 +13,7 @@ extends Node3D
 
 const TowerData := preload("res://scripts/towers/tower_data.gd")
 
+const LevelLayout := preload("res://scripts/levels/level_layout.gd")
 const LEAF_DARK := Color(0.24, 0.45, 0.22)
 const LEAF_LIGHT := Color(0.34, 0.58, 0.28)
 const LEAF_AUTUMN := Color(0.62, 0.5, 0.22)
@@ -24,6 +25,8 @@ const ROCK := Color(0.5, 0.51, 0.55)
 var half_extents := Vector2(21.5, 13.5)
 var scenery_seed := 20241207
 var max_items := 90
+var _map_size := Vector2(44.0, 28.0)
+var _map_shape := LevelLayout.MapShape.RECTANGLE
 
 var _tree_mesh: CylinderMesh
 var _crown_mesh_a: CylinderMesh
@@ -69,10 +72,19 @@ func _ready() -> void:
 ## Called once from the level controller after the territory exists. Every
 ## tree/rock is placed deterministically from the map seed and kept out of
 ## city regions and off the towers.
-func configure(p_half_extents: Vector2, p_seed: int, p_max_items: int) -> void:
+func configure(p_half_extents: Vector2, p_seed: int, p_max_items: int, p_layout: Resource = null) -> void:
 	half_extents = p_half_extents
 	scenery_seed = p_seed
 	max_items = p_max_items
+	_map_size = half_extents * 2.0 + Vector2(1.0, 1.0)
+	_map_shape = LevelLayout.MapShape.RECTANGLE
+	if p_layout != null:
+		var shape_value: Variant = p_layout.get("map_shape")
+		if typeof(shape_value) == TYPE_INT:
+			_map_shape = int(shape_value)
+		var size_value: Variant = p_layout.get("map_size")
+		if typeof(size_value) == TYPE_VECTOR2:
+			_map_size = size_value
 
 func build(territory, towers: Array = []) -> void:
 	for child in get_children():
@@ -89,6 +101,8 @@ func build(territory, towers: Array = []) -> void:
 	while _count < max_items and attempts < max_attempts:
 		attempts += 1
 		var point := Vector2(rng.randf_range(-half_extents.x, half_extents.x), rng.randf_range(-half_extents.y, half_extents.y))
+		if _map_shape != LevelLayout.MapShape.RECTANGLE and not LevelLayout.shape_contains_point(_map_size, _map_shape, point, 1.4):
+			continue
 		if _too_close(point, tower_points, 2.6):
 			continue
 		if territory.get_region_containing_point(point) != -1:

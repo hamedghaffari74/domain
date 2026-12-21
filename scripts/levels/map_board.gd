@@ -3,6 +3,7 @@ extends Node3D
 ## surrounding water, and the four perimeter walls. Meshes and materials are
 ## created in code, so no level stores its own copy of them.
 
+const LevelLayout := preload("res://scripts/levels/level_layout.gd")
 const GROUND_COLOR := Color(0.33, 0.46, 0.28)
 const WATER_COLOR := Color(0.2, 0.42, 0.6)
 const WALL_COLOR := Color(0.56, 0.52, 0.45)
@@ -24,9 +25,14 @@ const IRONWALL_LAYER_COLORS := [
 	[Color(0.38, 0.33, 0.29), Color(0.66, 0.5, 0.28), Color(0.29, 0.26, 0.24)],
 ]
 
-func build(map_size: Vector2, ironwall: bool = false) -> void:
+func build(map_size: Vector2, ironwall: bool = false, layout: Resource = null) -> void:
 	for child in get_children():
 		child.queue_free()
+	var shape := LevelLayout.MapShape.RECTANGLE
+	if layout != null:
+		var shape_value: Variant = layout.get("map_shape")
+		if typeof(shape_value) == TYPE_INT:
+			shape = int(shape_value)
 	var ground_color: Color = IRONWALL_GROUND if ironwall else GROUND_COLOR
 	var water_color: Color = IRONWALL_WATER if ironwall else WATER_COLOR
 	var border_color: Color = IRONWALL_BORDER if ironwall else WALL_COLOR
@@ -37,6 +43,10 @@ func build(map_size: Vector2, ironwall: bool = false) -> void:
 	var water := PlaneMesh.new()
 	water.size = Vector2(maxf(120.0, map_size.x * 2.8), maxf(80.0, map_size.y * 2.8))
 	_add("Water", water, water_material, Vector3(0.0, -0.12, 0.0))
+
+	if shape != LevelLayout.MapShape.RECTANGLE:
+		_build_shaped_ground(map_size, shape, ground_material, border_color)
+		return
 
 	var ground := PlaneMesh.new()
 	ground.size = map_size
@@ -52,6 +62,72 @@ func build(map_size: Vector2, ironwall: bool = false) -> void:
 	_add("WallSouth", wall_ns, wall_material, Vector3(0.0, wall_y, half.y))
 	_add("WallEast", wall_ew, wall_material, Vector3(half.x, wall_y, 0.0))
 	_add("WallWest", wall_ew, wall_material, Vector3(-half.x, wall_y, 0.0))
+
+## Circular / triangular Ironwall islands: one polygon ground mesh plus a
+## raised stone rim following the shoreline, surrounded by the same water.
+func _build_shaped_ground(map_size: Vector2, shape: int, ground_material: StandardMaterial3D, border_color: Color) -> void:
+	var outer: PackedVector2Array = LevelLayout.shape_polygon(map_size, shape, 0.0)
+	var inner: PackedVector2Array = LevelLayout.shape_polygon(map_size, shape, 0.95)
+	var ground_mesh := _polygon_surface(outer, 0.0, Vector3.UP)
+	ground_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var ground_instance := MeshInstance3D.new()
+	ground_instance.name = "Ground"
+	ground_instance.mesh = ground_mesh
+	ground_instance.material_override = ground_material
+	ground_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(ground_instance)
+	var rim_material := _material(border_color, 0.92)
+	rim_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var rim_mesh := _rim_surface(outer, inner, 0.0, 0.26, -0.65)
+	var rim_instance := MeshInstance3D.new()
+	rim_instance.name = "IslandRim"
+	rim_instance.mesh = rim_mesh
+	rim_instance.material_override = rim_material
+	rim_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(rim_instance)
+
+func _polygon_surface(polygon: PackedVector2Array, y: float, normal: Vector3) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_normal(normal)
+	var indices: PackedInt32Array = Geometry2D.triangulate_polygon(polygon)
+	for i in indices.size():
+		var p: Vector2 = polygon[indices[i]]
+		st.add_vertex(Vector3(p.x, y, p.y))
+	return st.commit()
+
+func _rim_surface(outer: PackedVector2Array, inner: PackedVector2Array, ground_y: float, top_y: float, bottom_y: float) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_normal(Vector3.UP)
+	var count: int = outer.size()
+	for i in count:
+		var j: int = (i + 1) % count
+		var oa: Vector2 = outer[i]
+		var ob: Vector2 = outer[j]
+		var ia: Vector2 = inner[i]
+		var ib: Vector2 = inner[j]
+		# Top cap ring.
+		_add_quad(st,
+			Vector3(oa.x, top_y, oa.y), Vector3(ob.x, top_y, ob.y),
+			Vector3(ib.x, top_y, ib.y), Vector3(ia.x, top_y, ia.y))
+		# Outer cliff down into the water.
+		_add_quad(st,
+			Vector3(oa.x, bottom_y, oa.y), Vector3(ob.x, bottom_y, ob.y),
+			Vector3(ob.x, top_y, ob.y), Vector3(oa.x, top_y, oa.y))
+		# Inner lip down to the ground.
+		_add_quad(st,
+			Vector3(ia.x, ground_y, ia.y), Vector3(ib.x, ground_y, ib.y),
+			Vector3(ib.x, top_y, ib.y), Vector3(ia.x, top_y, ia.y))
+	return st.commit()
+
+func _add_quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:
+	st.add_vertex(a)
+	st.add_vertex(b)
+	st.add_vertex(c)
+	st.add_vertex(a)
+	st.add_vertex(c)
+	st.add_vertex(d)
 
 func _add(node_name: String, mesh: Mesh, material: Material, at: Vector3) -> void:
 	var instance := MeshInstance3D.new()

@@ -208,7 +208,7 @@ func _is_siege_attrition_target(target) -> bool:
 	if int(target.owner_type) != TowerData.Owner.NEUTRAL:
 		return false
 	var role: int = int(target.role)
-	return role == TowerData.Role.GATE or role == TowerData.Role.WALL_TOWER or role == TowerData.Role.VAULT or role == TowerData.Role.DRUM or role == TowerData.Role.SIGNAL or role == TowerData.Role.GOLD_MINE
+	return role == TowerData.Role.GATE or role == TowerData.Role.WALL_TOWER or role == TowerData.Role.VAULT or role == TowerData.Role.DRUM or role == TowerData.Role.SIGNAL or role == TowerData.Role.GOLD_MINE or role == TowerData.Role.WAR_CAMP
 
 ## Highest wall layer that still has no gate owned by this AI. The enemy base
 ## is at the top, so it must breach layers from high to low.
@@ -264,6 +264,10 @@ func _siege_score_bonus(candidate) -> float:
 	elif role == TowerData.Role.GOLD_MINE:
 		# Gold Mines fund the AI's own tower upgrades and soldier waves.
 		bonus -= 1300.0
+	elif role == TowerData.Role.WAR_CAMP:
+		# Rival warlord's seat: a valuable three-way target once reachable.
+		if int(candidate.owner_type) != owner_id:
+			bonus -= 2400.0
 	return bonus
 
 func _target_feasible_for_any(target, mine: Array) -> bool:

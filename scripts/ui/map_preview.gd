@@ -3,9 +3,11 @@ extends Control
 ## and a few trees). Reads the same LevelLayout file the gameplay scene
 ## loads, so the preview always matches the real level.
 
+const LevelLayout := preload("res://scripts/levels/level_layout.gd")
 const TeamColors := preload("res://scripts/core/team_colors.gd")
 
 var _map_size := Vector2(44, 28)
+var _shape := 0
 var _towers: Array = []
 var _walls: Array = []
 var _ironwall := false
@@ -21,7 +23,7 @@ func _init() -> void:
 ## {map_size: Vector2, towers: [{p, o, s, role, layer}], walls: [{a, b, layer}],
 ##  ironwall: bool, seed}. Towers are sorted top to bottom for drawing order.
 static func read_layout(path: String) -> Dictionary:
-	var result := {"map_size": Vector2(44, 28), "towers": [], "walls": [], "seed": 1, "ironwall": false}
+	var result := {"map_size": Vector2(44, 28), "shape": 0, "towers": [], "walls": [], "seed": 1, "ironwall": false}
 	if path.is_empty() or not ResourceLoader.exists(path):
 		return result
 	var layout: Resource = load(path)
@@ -30,6 +32,9 @@ static func read_layout(path: String) -> Dictionary:
 	var size_value: Variant = layout.get("map_size")
 	if typeof(size_value) == TYPE_VECTOR2:
 		result["map_size"] = size_value
+	var shape_value: Variant = layout.get("map_shape")
+	if typeof(shape_value) == TYPE_INT:
+		result["shape"] = int(shape_value)
 	var seed_value: Variant = layout.get("scenery_seed")
 	if typeof(seed_value) == TYPE_INT:
 		result["seed"] = seed_value
@@ -76,6 +81,7 @@ static func read_layout(path: String) -> Dictionary:
 func set_layout_path(path: String) -> void:
 	var info := read_layout(path)
 	_map_size = info["map_size"]
+	_shape = int(info.get("shape", 0))
 	_towers = info["towers"]
 	_walls = info.get("walls", [])
 	_ironwall = bool(info.get("ironwall", false))
@@ -89,15 +95,27 @@ func _draw() -> void:
 	var field_size: Vector2 = _map_size * scale_f
 	var origin: Vector2 = (size - field_size) * 0.5
 	var field := Rect2(origin, field_size)
+	var center: Vector2 = origin + field_size * 0.5
 	var border_col: Color = Color(0.66, 0.56, 0.4) if _ironwall else Color(0.88, 0.8, 0.55)
 	var ground_col: Color = Color(0.37, 0.33, 0.26) if _ironwall else Color(0.47, 0.73, 0.33)
-	draw_rect(field.grow(3.0), border_col)
-	draw_rect(field, ground_col)
-	var center: Vector2 = origin + field_size * 0.5
+	if _shape != LevelLayout.MapShape.RECTANGLE:
+		var outer := PackedVector2Array()
+		for p in LevelLayout.shape_polygon(_map_size, _shape, 0.0):
+			outer.append(center + p * scale_f)
+		draw_colored_polygon(outer, border_col)
+		var inner := PackedVector2Array()
+		for p in LevelLayout.shape_polygon(_map_size, _shape, 1.1):
+			inner.append(center + p * scale_f)
+		draw_colored_polygon(inner, ground_col)
+	else:
+		draw_rect(field.grow(3.0), border_col)
+		draw_rect(field, ground_col)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = _seed
 	for i in 46:
 		var wp := Vector2(rng.randf_range(-0.47, 0.47) * _map_size.x, rng.randf_range(-0.45, 0.45) * _map_size.y)
+		if _shape != LevelLayout.MapShape.RECTANGLE and not LevelLayout.shape_contains_point(_map_size, _shape, wp, 1.8):
+			continue
 		var near := false
 		for t: Dictionary in _towers:
 			if wp.distance_to(t["p"] as Vector2) < 3.5:
@@ -123,9 +141,12 @@ func _draw() -> void:
 		var col: Color = TeamColors.for_owner(int(t["o"]))
 		var role: int = int(t.get("role", 0))
 		var gate: bool = role == 1
+		var capital: bool = role == 3 or role == 4 or role == 9
 		var r: float = maxf(4.5, scale_f * (1.55 if gate else 1.2))
 		if gate:
 			draw_circle(sp, r + maxf(1.2, scale_f * 0.32), Color(0.9, 0.68, 0.34, 0.95))
+		elif capital:
+			draw_circle(sp, r + maxf(1.0, scale_f * 0.28), col.lightened(0.3))
 		draw_circle(sp + Vector2(0, 1.5), r, Color(0, 0, 0, 0.3))
 		draw_circle(sp, r, col.darkened(0.3))
 		draw_circle(sp, r * 0.7, col)

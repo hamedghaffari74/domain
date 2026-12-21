@@ -83,6 +83,9 @@ var _queues: Array = []
 var _pool: Array = []
 var _active: Array = []
 var _active_tiers: Dictionary = {PRIORITY_PLAYER: 0, PRIORITY_BACKGROUND: 0, PRIORITY_FREE: 0}
+## Active AI soldiers per faction so ENEMY and ENEMY2 share the AI slice fairly.
+var _active_background_by_owner: Dictionary = {}
+var _ai_faction_count := 1
 var _overflow_arrivals: Array = []
 var _rng := RandomNumberGenerator.new()
 ## Online guest: spawn moving soldiers as visuals only from host dispatch
@@ -193,7 +196,7 @@ func _on_dispatch_requested(source_id: int, target_id: int, owner_type: int, cou
 	# building a huge stale queue behind the active-soldier cap. Player
 	# orders (and both human sides in online matches) are never throttled.
 	var is_human_priority: bool = owner_type == TowerData.Owner.PLAYER or _multiplayer_mode
-	if not is_human_priority and get_background_queued_soldier_count() + count > BACKGROUND_QUEUE_SOLDIER_CAP:
+	if not is_human_priority and get_background_queued_soldier_count(owner_type) + count > BACKGROUND_QUEUE_SOLDIER_CAP:
 		return
 	var reserved: int = int(_tower_manager.reserve_soldiers(source_id, count))
 	if reserved <= 0:
@@ -240,14 +243,26 @@ func get_ai_active_limit() -> int:
 func get_free_active_limit() -> int:
 	return mini(FREE_ACTIVE_CAP, get_background_active_limit())
 
-func _tier_can_spawn(tier: int) -> bool:
+## Each AI faction gets a fair slice of the shared AI active budget (96 for
+## one enemy faction, 48 each for the three-way ENEMY + ENEMY2 stages).
+func set_ai_faction_count(count: int) -> void:
+	_ai_faction_count = maxi(1, count)
+
+func get_ai_per_owner_active_limit() -> int:
+	return maxi(8, int(ceil(float(get_ai_active_limit()) / float(maxi(1, _ai_faction_count)))))
+
+func _tier_can_spawn(tier: int, owner_type: int = -1) -> bool:
 	var total: int = _active.size()
 	if tier == PRIORITY_PLAYER:
 		return total < _active_limit()
 	if total >= get_background_active_limit():
 		return false
 	if tier == PRIORITY_BACKGROUND:
-		return int(_active_tiers.get(PRIORITY_BACKGROUND, 0)) < get_ai_active_limit()
+		if int(_active_tiers.get(PRIORITY_BACKGROUND, 0)) >= get_ai_active_limit():
+			return false
+		if owner_type >= 0 and int(_active_background_by_owner.get(owner_type, 0)) >= get_ai_per_owner_active_limit():
+			return false
+		return true
 	if tier == PRIORITY_FREE:
 		return int(_active_tiers.get(PRIORITY_FREE, 0)) < get_free_active_limit()
 	return false
@@ -282,8 +297,9 @@ func _process_spawn_queues(delta: float) -> void:
 		for queue in _queues:
 			if int(queue.get("priority", PRIORITY_BACKGROUND)) != tier:
 				continue
+			var queue_owner: int = int(queue.get("owner_type", 0))
 			var acc: float = float(queue.get("accum", 0.0))
-			while acc >= spawn_interval and int(queue["remaining"]) > 0 and _tier_can_spawn(tier):
+			while acc >= spawn_interval and int(queue["remaining"]) > 0 and _tier_can_spawn(tier, queue_owner):
 				acc -= spawn_interval
 				if not _spawn_from_queue(queue, tier):
 					queue["remaining"] = 0
@@ -388,6 +404,8 @@ func _advance_and_render(delta: float) -> void:
 		_active.erase(arrived)
 		var tier: int = arrived.tier
 		_active_tiers[tier] = maxi(0, int(_active_tiers.get(tier, 0)) - 1)
+		if tier == PRIORITY_BACKGROUND:
+			_active_background_by_owner[arrived.owner_type] = maxi(0, int(_active_background_by_owner.get(arrived.owner_type, 0)) - 1)
 		_pool.append(arrived)
 	for item in arrived_list:
 		_resolve_arrival(item)
@@ -451,6 +469,8 @@ func _spawn_soldier(source_id: int, target_id: int, owner_type: int, tier: int =
 	soldier.tier = tier
 	_active.append(soldier)
 	_active_tiers[tier] = int(_active_tiers.get(tier, 0)) + 1
+	if tier == PRIORITY_BACKGROUND:
+		_active_background_by_owner[owner_type] = int(_active_background_by_owner.get(owner_type, 0)) + 1
 
 func _random_offset(min_radius: float, max_radius: float) -> Vector3:
 	var angle := _rng.randf_range(0.0, TAU)
@@ -471,7 +491,9 @@ func get_active_limit() -> int:
 func get_free_active_soldier_count() -> int:
 	return int(_active_tiers.get(PRIORITY_FREE, 0))
 
-func get_ai_active_soldier_count() -> int:
+func get_ai_active_soldier_count(owner_type: int = -1) -> int:
+	if owner_type >= 0:
+		return int(_active_background_by_owner.get(owner_type, 0))
 	return int(_active_tiers.get(PRIORITY_BACKGROUND, 0))
 
 func get_queued_soldier_count() -> int:
@@ -480,13 +502,16 @@ func get_queued_soldier_count() -> int:
 		total += int(queue["remaining"])
 	return total
 
-## Non-free normal dispatch soldiers waiting in the background (AI) queues.
-func get_background_queued_soldier_count() -> int:
+## Non-free normal dispatch soldiers waiting in the background (AI) queues,
+## optionally only for one AI owner faction.
+func get_background_queued_soldier_count(owner_type: int = -1) -> int:
 	var total := 0
 	for queue in _queues:
 		if bool(queue.get("free", false)) or bool(queue.get("visual", false)):
 			continue
 		if int(queue.get("priority", PRIORITY_BACKGROUND)) != PRIORITY_BACKGROUND:
+			continue
+		if owner_type >= 0 and int(queue.get("owner_type", 0)) != owner_type:
 			continue
 		total += int(queue.get("remaining", 0))
 	return total
@@ -544,6 +569,7 @@ func restore_snapshot(data: Dictionary) -> void:
 	_active.clear()
 	for tier in PRIORITY_ORDER:
 		_active_tiers[tier] = 0
+	_active_background_by_owner.clear()
 	var version: int = int(data.get("version", 1))
 	# Version 1 queue backlogs were un-reserved AI/free orders; those pending
 	# soldiers are still standing in their source towers in the saved state, so
@@ -605,6 +631,8 @@ func restore_snapshot(data: Dictionary) -> void:
 			soldier.tier = int(s.get("tier", PRIORITY_BACKGROUND)) if version >= SNAPSHOT_VERSION else PRIORITY_BACKGROUND
 			_active.append(soldier)
 			_active_tiers[soldier.tier] = int(_active_tiers.get(soldier.tier, 0)) + 1
+			if soldier.tier == PRIORITY_BACKGROUND:
+				_active_background_by_owner[soldier.owner_type] = int(_active_background_by_owner.get(soldier.owner_type, 0)) + 1
 
 static func _vec3_from_snapshot(value: Variant, fallback: Vector3) -> Vector3:
 	if typeof(value) == TYPE_VECTOR3:
