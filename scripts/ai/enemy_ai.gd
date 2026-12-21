@@ -124,6 +124,10 @@ func _on_decision() -> void:
 	for tower in mine:
 		if _is_on_cooldown(tower):
 			continue
+		# Keep Gold Mine soldiers stationed: their garrison is the AI's
+		# steady battle-gold income (the mine itself does not attack).
+		if int(tower.role) == TowerData.Role.GOLD_MINE:
+			continue
 		var available: int = _tower_manager.get_dispatch_count(tower.soldier_count)
 		if available <= 0:
 			continue
@@ -177,6 +181,8 @@ func _can_attack(tower, target) -> bool:
 		return false
 	if target.owner_type == owner_id:
 		return false
+	if int(tower.role) == TowerData.Role.GOLD_MINE:
+		return false
 	if _is_on_cooldown(tower):
 		return false
 	if _tower_manager.is_route_blocked(tower.world_position, target.world_position):
@@ -202,7 +208,7 @@ func _is_siege_attrition_target(target) -> bool:
 	if int(target.owner_type) != TowerData.Owner.NEUTRAL:
 		return false
 	var role: int = int(target.role)
-	return role == TowerData.Role.GATE or role == TowerData.Role.WALL_TOWER or role == TowerData.Role.VAULT or role == TowerData.Role.DRUM or role == TowerData.Role.SIGNAL
+	return role == TowerData.Role.GATE or role == TowerData.Role.WALL_TOWER or role == TowerData.Role.VAULT or role == TowerData.Role.DRUM or role == TowerData.Role.SIGNAL or role == TowerData.Role.GOLD_MINE
 
 ## Highest wall layer that still has no gate owned by this AI. The enemy base
 ## is at the top, so it must breach layers from high to low.
@@ -255,6 +261,9 @@ func _siege_score_bonus(candidate) -> float:
 		# territory, so the siege planner clears reachable ones before a heavy
 		# gate keep. Once none are reachable the front gate comes next.
 		bonus -= 700.0
+	elif role == TowerData.Role.GOLD_MINE:
+		# Gold Mines fund the AI's own tower upgrades and soldier waves.
+		bonus -= 1300.0
 	return bonus
 
 func _target_feasible_for_any(target, mine: Array) -> bool:

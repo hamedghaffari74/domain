@@ -34,6 +34,8 @@ const ARRIVAL_CAPTURED := 3
 var _towers: Array = []
 var _walls: Array = []
 var _production_timer: Timer
+## Global base capacity per owner (before per-tower Capacity ability bonuses).
+var _owner_base_capacities: Dictionary = {}
 ## Online guest disables local production; tower counts come from host snapshots.
 var production_enabled := true
 
@@ -76,26 +78,31 @@ func get_total_soldiers(owner_type: int) -> int:
 			total += tower.soldier_count
 	return total
 
-## Returns the current max capacity for a player, or base capacity if the
-## player owns no towers.
+## Returns the current base max capacity for an owner (before per-tower
+## Capacity ability bonuses), or config.base_capacity if no towers remain.
 func get_owner_capacity(owner_type: int) -> int:
+	if _owner_base_capacities.has(owner_type):
+		return int(_owner_base_capacities[owner_type])
 	for tower in _towers:
 		if tower.owner_type == owner_type:
 			return tower.max_capacity
 	return config.base_capacity
 
-## Applies a territory-derived capacity to every tower of a player. Neutral
-## towers keep their configured base capacity.
-func set_owner_capacity(owner_type: int, capacity: int) -> void:
+## Applies a territory-derived base capacity to every tower of a player, plus
+## optional per-tower bonuses (the Capacity ability). Neutral towers keep
+## their configured capacity.
+func set_owner_capacity(owner_type: int, capacity: int, per_tower_extra: Dictionary = {}) -> void:
 	if owner_type == TowerData.Owner.NEUTRAL:
 		return
+	_owner_base_capacities[owner_type] = capacity
 	for tower in _towers:
 		if tower.owner_type != owner_type:
 			continue
-		if tower.max_capacity == capacity:
+		var target_capacity: int = capacity + int(per_tower_extra.get(tower.id, 0))
+		if tower.max_capacity == target_capacity:
 			continue
-		tower.max_capacity = capacity
-		capacity_changed.emit(tower.id, capacity)
+		tower.max_capacity = target_capacity
+		capacity_changed.emit(tower.id, target_capacity)
 
 ## Applies a territory-derived production rate to every tower of a player.
 ## Neutral towers never produce and are left untouched. Unlike capacity this
@@ -151,6 +158,20 @@ func _on_production_tick(delta_seconds: float = -1.0) -> void:
 		if new_count != tower.soldier_count:
 			tower.soldier_count = new_count
 			soldier_count_changed.emit(tower.id, new_count)
+
+## Removes up to `count` soldiers immediately when a dispatch order is placed,
+## so the source tower's displayed/available garrison drops right away and an
+## AI or player can never queue the same soldiers twice. Returns removed count.
+func reserve_soldiers(tower_id: int, count: int) -> int:
+	if count <= 0:
+		return 0
+	var tower = get_tower(tower_id)
+	if tower == null or tower.soldier_count <= 0:
+		return 0
+	var taken: int = mini(count, tower.soldier_count)
+	tower.soldier_count -= taken
+	soldier_count_changed.emit(tower.id, tower.soldier_count)
+	return taken
 
 ## Deals direct soldier damage to one tower (tower ability arrows). Never
 ## captures the tower; returns the number of soldiers actually removed.
@@ -306,6 +327,7 @@ func _capture_tower(tower, new_owner: int) -> void:
 ## shared config stays. The level controller calls this once, before any
 ## other system reads the tower list.
 func load_layout(layout: Resource) -> void:
+	_owner_base_capacities.clear()
 	if layout != null and layout.config != null:
 		config = layout.config
 	_configure_production_timer()

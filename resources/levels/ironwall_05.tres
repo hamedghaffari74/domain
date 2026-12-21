@@ -9,7 +9,7 @@
 script = ExtResource("2_k44t2")
 owner_type = 1
 position = Vector2(-5, 16.8)
-soldiers = 110
+soldiers = 15
 role = 4
 
 [sub_resource type="Resource" id="Resource_ev4bk"]
@@ -17,14 +17,14 @@ script = ExtResource("2_k44t2")
 id = 2
 owner_type = 1
 position = Vector2(5, 16.4)
-soldiers = 90
+soldiers = 12
 
 [sub_resource type="Resource" id="Resource_g8luj"]
 script = ExtResource("2_k44t2")
 id = 3
 owner_type = 2
 position = Vector2(5, -16.8)
-soldiers = 90
+soldiers = 12
 role = 3
 layer_index = 4
 
@@ -33,7 +33,7 @@ script = ExtResource("2_k44t2")
 id = 4
 owner_type = 2
 position = Vector2(-5, -16.4)
-soldiers = 90
+soldiers = 12
 layer_index = 4
 
 [sub_resource type="Resource" id="Resource_4kuiw"]
@@ -41,194 +41,210 @@ script = ExtResource("2_k44t2")
 id = 5
 owner_type = 2
 position = Vector2(0, -15.6)
-soldiers = 90
+soldiers = 12
 layer_index = 4
 
 [sub_resource type="Resource" id="Resource_12ah4"]
 script = ExtResource("2_k44t2")
 id = 6
 position = Vector2(-10, 12.5)
-soldiers = 750
+soldiers = 50
 role = 1
 layer_index = 1
-capacity = 850
+capacity = 60
 
 [sub_resource type="Resource" id="Resource_0q1p4"]
 script = ExtResource("2_k44t2")
 id = 7
 position = Vector2(10, 12.5)
-soldiers = 750
+soldiers = 50
 role = 1
 layer_index = 1
-capacity = 850
+capacity = 60
 
 [sub_resource type="Resource" id="Resource_heyuk"]
 script = ExtResource("2_k44t2")
 id = 8
 position = Vector2(-15.5, 14.15)
-soldiers = 400
+soldiers = 27
 role = 2
 layer_index = 1
-capacity = 480
+capacity = 37
 
 [sub_resource type="Resource" id="Resource_omph3"]
 script = ExtResource("2_k44t2")
 id = 9
 position = Vector2(15.5, 14.15)
-soldiers = 400
+soldiers = 27
 role = 2
 layer_index = 1
-capacity = 480
+capacity = 37
 
 [sub_resource type="Resource" id="Resource_ntury"]
 script = ExtResource("2_k44t2")
 id = 10
 position = Vector2(-20.5, 10.85)
-soldiers = 400
+soldiers = 27
 role = 2
 layer_index = 1
-capacity = 480
+capacity = 37
 
 [sub_resource type="Resource" id="Resource_ncpf7"]
 script = ExtResource("2_k44t2")
 id = 11
 position = Vector2(20.5, 10.85)
-soldiers = 400
+soldiers = 27
 role = 2
 layer_index = 1
-capacity = 480
+capacity = 37
 
 [sub_resource type="Resource" id="Resource_jiqeu"]
 script = ExtResource("2_k44t2")
 id = 12
 position = Vector2(-10, 0)
-soldiers = 900
+soldiers = 60
 role = 1
 layer_index = 2
-capacity = 1000
+capacity = 70
 
 [sub_resource type="Resource" id="Resource_fstkb"]
 script = ExtResource("2_k44t2")
 id = 13
 position = Vector2(10, 0)
-soldiers = 900
+soldiers = 60
 role = 1
 layer_index = 2
-capacity = 1000
+capacity = 70
 
 [sub_resource type="Resource" id="Resource_2r4y3"]
 script = ExtResource("2_k44t2")
 id = 14
 position = Vector2(-25.5, 1.65)
-soldiers = 450
+soldiers = 30
 role = 2
 layer_index = 2
-capacity = 530
+capacity = 40
 
 [sub_resource type="Resource" id="Resource_a36gr"]
 script = ExtResource("2_k44t2")
 id = 15
 position = Vector2(25.5, 1.65)
-soldiers = 450
+soldiers = 30
 role = 2
 layer_index = 2
-capacity = 530
+capacity = 40
 
 [sub_resource type="Resource" id="Resource_ph08y"]
 script = ExtResource("2_k44t2")
 id = 16
 position = Vector2(-15.5, -1.65)
-soldiers = 450
+soldiers = 30
 role = 2
 layer_index = 2
-capacity = 530
+capacity = 40
 
 [sub_resource type="Resource" id="Resource_sc5l8"]
 script = ExtResource("2_k44t2")
 id = 17
 position = Vector2(15.5, -1.65)
-soldiers = 450
+soldiers = 30
 role = 2
 layer_index = 2
-capacity = 530
+capacity = 40
 
 [sub_resource type="Resource" id="Resource_gx0vn"]
 script = ExtResource("2_k44t2")
 id = 18
 position = Vector2(-10, -12.5)
-soldiers = 1100
+soldiers = 73
 role = 1
 layer_index = 3
-capacity = 1200
+capacity = 83
 
 [sub_resource type="Resource" id="Resource_5o0v5"]
 script = ExtResource("2_k44t2")
 id = 19
 position = Vector2(10, -12.5)
-soldiers = 1100
+soldiers = 73
 role = 1
 layer_index = 3
-capacity = 1200
+capacity = 83
 
 [sub_resource type="Resource" id="Resource_kqe7y"]
 script = ExtResource("2_k44t2")
 id = 20
 position = Vector2(-20.5, -10.85)
-soldiers = 500
+soldiers = 33
 role = 2
 layer_index = 3
-capacity = 580
+capacity = 43
 
 [sub_resource type="Resource" id="Resource_bpwmd"]
 script = ExtResource("2_k44t2")
 id = 21
 position = Vector2(20.5, -10.85)
-soldiers = 500
+soldiers = 33
 role = 2
 layer_index = 3
-capacity = 580
+capacity = 43
 
 [sub_resource type="Resource" id="Resource_rjrsh"]
 script = ExtResource("2_k44t2")
 id = 22
 position = Vector2(-25.5, -14.15)
-soldiers = 500
+soldiers = 33
 role = 2
 layer_index = 3
-capacity = 580
+capacity = 43
 
 [sub_resource type="Resource" id="Resource_5toar"]
 script = ExtResource("2_k44t2")
 id = 23
 position = Vector2(25.5, -14.15)
-soldiers = 500
+soldiers = 33
 role = 2
 layer_index = 3
-capacity = 580
+capacity = 43
 
 [sub_resource type="Resource" id="Resource_syf8p"]
 script = ExtResource("2_k44t2")
 id = 24
 position = Vector2(-8, 6.25)
-soldiers = 800
+soldiers = 53
 role = 5
-capacity = 900
+capacity = 63
 
 [sub_resource type="Resource" id="Resource_f32ul"]
 script = ExtResource("2_k44t2")
 id = 25
 position = Vector2(-8, -6.25)
-soldiers = 900
+soldiers = 60
 role = 6
-capacity = 1000
+capacity = 70
 
 [sub_resource type="Resource" id="Resource_lbegs"]
 script = ExtResource("2_k44t2")
 id = 26
 position = Vector2(8, 6.25)
-soldiers = 1100
+soldiers = 73
 role = 7
-capacity = 1200
+capacity = 83
+
+[sub_resource type="Resource" id="Resource_j3loo"]
+script = ExtResource("2_k44t2")
+id = 27
+position = Vector2(-9.5, 16.7)
+soldiers = 20
+role = 8
+capacity = 30
+
+[sub_resource type="Resource" id="Resource_a4dco"]
+script = ExtResource("2_k44t2")
+id = 28
+position = Vector2(9.5, -16.8)
+soldiers = 20
+role = 8
+capacity = 30
 
 [sub_resource type="Resource" id="Resource_afovc"]
 script = ExtResource("3_ev4bk")
@@ -287,7 +303,7 @@ layer_index = 3
 [resource]
 script = ExtResource("1_x3kh5")
 map_size = Vector2(62, 40)
-towers = [SubResource("Resource_k44t2"), SubResource("Resource_ev4bk"), SubResource("Resource_g8luj"), SubResource("Resource_jkf2b"), SubResource("Resource_4kuiw"), SubResource("Resource_12ah4"), SubResource("Resource_0q1p4"), SubResource("Resource_heyuk"), SubResource("Resource_omph3"), SubResource("Resource_ntury"), SubResource("Resource_ncpf7"), SubResource("Resource_jiqeu"), SubResource("Resource_fstkb"), SubResource("Resource_2r4y3"), SubResource("Resource_a36gr"), SubResource("Resource_ph08y"), SubResource("Resource_sc5l8"), SubResource("Resource_gx0vn"), SubResource("Resource_5o0v5"), SubResource("Resource_kqe7y"), SubResource("Resource_bpwmd"), SubResource("Resource_rjrsh"), SubResource("Resource_5toar"), SubResource("Resource_syf8p"), SubResource("Resource_f32ul"), SubResource("Resource_lbegs")]
+towers = [SubResource("Resource_k44t2"), SubResource("Resource_ev4bk"), SubResource("Resource_g8luj"), SubResource("Resource_jkf2b"), SubResource("Resource_4kuiw"), SubResource("Resource_12ah4"), SubResource("Resource_0q1p4"), SubResource("Resource_heyuk"), SubResource("Resource_omph3"), SubResource("Resource_ntury"), SubResource("Resource_ncpf7"), SubResource("Resource_jiqeu"), SubResource("Resource_fstkb"), SubResource("Resource_2r4y3"), SubResource("Resource_a36gr"), SubResource("Resource_ph08y"), SubResource("Resource_sc5l8"), SubResource("Resource_gx0vn"), SubResource("Resource_5o0v5"), SubResource("Resource_kqe7y"), SubResource("Resource_bpwmd"), SubResource("Resource_rjrsh"), SubResource("Resource_5toar"), SubResource("Resource_syf8p"), SubResource("Resource_f32ul"), SubResource("Resource_lbegs"), SubResource("Resource_j3loo"), SubResource("Resource_a4dco")]
 walls = [SubResource("Resource_afovc"), SubResource("Resource_xcu2m"), SubResource("Resource_40fvb"), SubResource("Resource_4fpb0"), SubResource("Resource_rqarw"), SubResource("Resource_xxf73"), SubResource("Resource_w4xer"), SubResource("Resource_mio4v"), SubResource("Resource_4o30r")]
 objective = 2
 citadel_tower_id = 3
@@ -295,7 +311,7 @@ camp_tower_id = 1
 siege_layer_names = PackedStringArray("Outer Wall", "Middle Wall", "Inner Wall")
 config = ExtResource("1_k44t2")
 display_name = "The Three Iron Gates"
-description = "A compact three-wall finale with twin gate keeps, three relics and gigantic garrisons. Hold the Citadel against a fortress built to last."
+description = "A compact three-wall finale with twin gate keeps and three relics. Claim the Gold Mines, break the gates and hold the Citadel."
 scenery_seed = 20261386
 scenery_count = 42
 reward_coins = PackedInt32Array()

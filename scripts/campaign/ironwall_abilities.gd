@@ -1,22 +1,28 @@
 extends RefCounted
-## Ironwall Siege per-tower abilities. Bought and upgraded with coins for any
-## player-owned tower in an Ironwall stage, stored per (stage, tower) by
-## CampaignManager. Each mode has five levels and fires on a shared 3s cadence.
+## Ironwall Siege per-tower abilities. Bought and upgraded for any owned tower
+## in an Ironwall stage. Each mode has five levels and fires on a shared 3s
+## cadence (Capacity is passive). Purchases use battle gold first, then the
+## player's wallet coins as a fallback; AI towers use AI battle gold only.
 
 const MAX_LEVEL := 5
 const TICK_INTERVAL := 3.0
 
 const ID_VOLLY := "volley"
 const ID_REINFORCE := "reinforce"
-const ORDER: Array[String] = [ID_VOLLY, ID_REINFORCE]
+const ID_CAPACITY := "capacity"
+const ORDER: Array[String] = [ID_VOLLY, ID_REINFORCE, ID_CAPACITY]
 
-## Cost to go from level index -> index + 1 (unlock at index 0 is 25 coins).
+## Cost to go from level index -> index + 1 (unlock at index 0 costs 25).
 const LEVEL_COSTS: Array[int] = [25, 25, 35, 45, 60]
 
 ## Each Arrow Volley arrow deals this many soldiers of damage.
 const ARROW_DAMAGE := 5
 ## Reinforce sends 2 free soldiers per ability level (2..10 at Lv 5).
 const TROOPS_PER_LEVEL := 2
+## Capacity raises one tower's storage limit by 20 per level (+100 at Lv 5).
+const CAPACITY_PER_LEVEL := 20
+## Gold Mine income: every stationed soldier yields 0.1 gold per second.
+const GOLD_PER_SOLDIER_PER_SECOND := 0.1
 
 const DEFS := {
 	ID_VOLLY: {
@@ -26,6 +32,10 @@ const DEFS := {
 	ID_REINFORCE: {
 		"name": "Reinforce",
 		"accent": Color(0.36, 0.74, 1.0),
+	},
+	ID_CAPACITY: {
+		"name": "Capacity",
+		"accent": Color(1.0, 0.82, 0.34),
 	},
 }
 
@@ -54,6 +64,9 @@ static func arrows_for_level(level: int) -> int:
 static func troops_for_level(level: int) -> int:
 	return clampi(level, 0, MAX_LEVEL) * TROOPS_PER_LEVEL
 
+static func capacity_bonus_for_level(level: int) -> int:
+	return clampi(level, 0, MAX_LEVEL) * CAPACITY_PER_LEVEL
+
 ## Human-readable current/buy description. Lines are kept short so the panel
 ## can size itself deterministically without wrapping surprises.
 static func effect_text(id: String, level: int) -> String:
@@ -63,6 +76,11 @@ static func effect_text(id: String, level: int) -> String:
 		if lv <= 0:
 			return "Every %s: 1 arrow (%d dmg) at strongest enemy/neutral towers\nLevel 5 fires 5 arrows per volley" % [every, ARROW_DAMAGE]
 		return "Every %s: %d arrow%s (%d dmg each) at strongest enemy/neutral towers\nFires without using this tower's soldiers" % [every, lv, "" if lv == 1 else "s", ARROW_DAMAGE]
+	if id == ID_REINFORCE:
+		if lv <= 0:
+			return "Every %s: sends 2 free troops to weakest reachable ally tower\nLevel 5 sends 10; this tower keeps its garrison" % every
+		return "Every %s: sends %d free troops to weakest reachable ally tower\nThis tower keeps its full garrison (no soldiers used)" % [every, troops_for_level(lv)]
+	# Capacity
 	if lv <= 0:
-		return "Every %s: sends 2 free troops to weakest reachable ally tower\nLevel 5 sends 10; this tower keeps its garrison" % every
-	return "Every %s: sends %d free troops to weakest reachable ally tower\nThis tower keeps its full garrison (no soldiers used)" % [every, troops_for_level(lv)]
+		return "Adds +%d storage capacity to THIS tower per level (up to +%d).\nDefault capacity stays standard; gold upgrades raise it." % [CAPACITY_PER_LEVEL, CAPACITY_PER_LEVEL * MAX_LEVEL]
+	return "This tower's storage limit +%d (stacked on its standard capacity).\nA Gold Mine stores more troops and earns more gold." % capacity_bonus_for_level(lv)

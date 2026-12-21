@@ -78,11 +78,12 @@ var _ironwall_layer_names: Array = []
 var _restoring_snapshot := false
 var _ad_in_progress := false
 const IRONWALL_SNAPSHOT_INTERVAL := 2.5
-## Ironwall Siege scaling for the permanent Royal Buildings and relic towers:
-## big garrisons (100+ capacity) make Citadel/Ballista much stronger here,
-## while Vault / War Drum / Signal Spire are reclaimable battlefield relics.
-const IRONWALL_CITADEL_CAPACITY_PER_LEVEL := 10
-const IRONWALL_BALLISTA_DAMAGE_PER_LEVEL := 10
+## Ironwall Siege Royal Buildings keep their standard scaling now that tower
+## capacity/production defaults match other modes: Citadel adds +1 storage per
+## level and Ballista strikes for its level in soldiers. Vault / War Drum /
+## Signal Spire remain reclaimable battlefield relics.
+const IRONWALL_CITADEL_CAPACITY_PER_LEVEL := 1
+const IRONWALL_BALLISTA_DAMAGE_PER_LEVEL := 1
 const IRONWALL_DRUM_PRODUCTION_BONUS := 0.5
 const IRONWALL_SIGNAL_MARCH_BONUS := 0.5
 const IRONWALL_VAULT_CAPACITY_MULT := 2.0
@@ -100,7 +101,8 @@ var _touch_points: Dictionary = {}
 var _multi_touch := false
 var _pinch_last_dist := 0.0
 var _pinch_last_mid := Vector2.ZERO
-## Ironwall per-tower abilities (Arrow Volley / Reinforce).
+## Ironwall per-tower abilities (Arrow Volley / Reinforce / Capacity), the
+## battle-gold economy and enemy AI ability spending.
 var _tower_abilities: Dictionary = {}
 var _ability_timer: Timer = null
 var _ability_panel: PanelContainer = null
@@ -109,6 +111,15 @@ var _ability_arrow_budget := 0
 var _ability_text_budget := 0
 var _hud_dirty := false
 var _hud_flush_accum := 0.0
+## Ironwall battle gold economy: player + AI earn gold from owned Gold Mines
+## and spend it on tower abilities. Player falls back to wallet coins for any
+## shortfall; AI abilities live per battle and persist in pause snapshots.
+const AI_ABILITY_PURCHASE_INTERVAL := 1.0
+const REINFORCE_PENDING_CAP := 32
+var _player_gold := 0.0
+var _enemy_gold := 0.0
+var _enemy_tower_abilities: Dictionary = {}
+var _ai_ability_accum := 0.0
 ## Rewarded-ad attempt state (local defense-in-depth). Source of truth for
 ## "one reward per attempt" is RewardedAdsManager, but we also guard locally.
 var _ad_attempt_id := ""
@@ -224,6 +235,7 @@ func _setup_multiplayer_scene() -> void:
 	# Two human players only: no AI, no local production/combat on the guest.
 	_ais = []
 	_multi_enemy = false
+	_army_manager.set_multiplayer_mode(true)
 	_ai.process_mode = Node.PROCESS_MODE_DISABLED
 	if not _mp_host:
 		_tower_manager.set_production_enabled(false)
@@ -426,6 +438,15 @@ func _show_tower_tooltip(tower_id: int) -> void:
 			else:
 				lines.append("Capture this tower to claim it")
 			accent = Color(0.48, 0.84, 1.0)
+		TowerData.Role.GOLD_MINE:
+			lines.append("Gold Mine: +%.1f gold/s (0.1 per soldier)" % _tower_gold_income(tower))
+			if owner_type == TowerData.Owner.NEUTRAL:
+				lines.append("Capture this mine to earn battle gold")
+			elif owner_type == TowerData.Owner.PLAYER:
+				lines.append("Tap to buy/upgrade tower abilities")
+			else:
+				lines.append("Enemy earns gold from this mine")
+			accent = Color(1.0, 0.82, 0.3)
 		TowerData.Role.CITADEL:
 			if owner_type == TowerData.Owner.PLAYER:
 				lines.append("HOLD for %d seconds to win!" % int(round(_citadel_hold_seconds)))
@@ -457,6 +478,8 @@ func _tower_role_title(role: int) -> String:
 			return "War Drum Relic"
 		TowerData.Role.SIGNAL:
 			return "Signal Spire Relic"
+		TowerData.Role.GOLD_MINE:
+			return "Gold Mine"
 		TowerData.Role.CITADEL:
 			return "Enemy Citadel"
 		TowerData.Role.CAMP:
@@ -473,7 +496,7 @@ func _show_royal_building_tooltip(entry: Dictionary) -> void:
 			lines.append("Current rate: %.2f soldiers/s per tower" % _current_player_production_rate)
 		RoyalBuildings.ID_BALLISTA:
 			lines.append("Level %d — Strikes every %ds" % [lvl, int(RoyalBuildings.STRIKE_INTERVAL)])
-			lines.append("Damage: %d soldiers per strike (Ironwall)" % (lvl * IRONWALL_BALLISTA_DAMAGE_PER_LEVEL))
+			lines.append("Damage: %d soldiers per strike" % (lvl * IRONWALL_BALLISTA_DAMAGE_PER_LEVEL))
 			lines.append("Targets the strongest hostile / neutral tower")
 		RoyalBuildings.ID_MINT:
 			lines.append("Level %d — Village income +%d%%" % [lvl, RoyalBuildings.PERCENT_PER_LEVEL * lvl])
@@ -483,14 +506,14 @@ func _show_royal_building_tooltip(entry: Dictionary) -> void:
 			lines.append("Current march multiplier: x%.2f" % _army_manager.player_speed_multiplier)
 		RoyalBuildings.ID_CITADEL:
 			lines.append("Level %d — Tower capacity +%d" % [lvl, lvl * IRONWALL_CITADEL_CAPACITY_PER_LEVEL])
-			lines.append("Current tower capacity: %d" % _tower_manager.get_owner_capacity(TowerData.Owner.PLAYER))
+			lines.append("Current base tower capacity: %d" % _tower_manager.get_owner_capacity(TowerData.Owner.PLAYER))
 		_:
 			lines.append(RoyalBuildings.effect_text(id, lvl))
 	var wp: Vector3 = entry.get("world_position", Vector3.ZERO)
 	var anchor := _camera.unproject_position(wp + Vector3(0.0, float(entry.get("height", 2.5)), 0.0))
 	_hud.show_map_tooltip(anchor, "%s — Lv %d" % [RoyalBuildings.display_name(id), lvl], lines, RoyalBuildings.get_accent(id))
 
-# --- Ironwall tower abilities (Arrow Volley / Reinforce) ------------------
+# --- Ironwall tower abilities (Arrow Volley / Reinforce / Capacity) -------
 
 func _is_tower_abilities_enabled() -> bool:
 	return _ironwall_mode and not _mp_active
@@ -499,6 +522,7 @@ func _setup_ironwall_tower_abilities() -> void:
 	if not _is_tower_abilities_enabled():
 		return
 	_tower_abilities.clear()
+	_ai_ability_accum = 0.0
 	for tower in _tower_manager.get_towers():
 		_tower_abilities[int(tower.id)] = CampaignManager.get_ironwall_tower_abilities(_level_id, int(tower.id))
 		_apply_tower_ability_visual(int(tower.id))
@@ -516,15 +540,24 @@ func _setup_ironwall_tower_abilities() -> void:
 		_ability_panel.purchase_requested.connect(_on_tower_ability_purchase)
 		_ability_panel.closed.connect(_hide_tower_ability_panel)
 
+## Shows ability badges for towers owned by either side (player upgrades are
+## persisted per stage/tower; enemy upgrades live in the battle state).
 func _apply_tower_ability_visual(tower_id: int) -> void:
-	var levels: Dictionary = _tower_abilities.get(tower_id, {})
+	var tower = _tower_manager.get_tower(tower_id)
+	if tower == null:
+		return
+	var levels: Dictionary = {}
+	if _is_tower_abilities_enabled():
+		if tower.owner_type == TowerData.Owner.PLAYER:
+			levels = _tower_abilities.get(tower_id, {})
+		elif ENEMY_OWNERS.has(int(tower.owner_type)):
+			levels = _enemy_ability_levels(tower_id)
 	var volley: int = int(levels.get(IronwallAbilities.ID_VOLLY, 0))
 	var reinforce: int = int(levels.get(IronwallAbilities.ID_REINFORCE, 0))
-	var tower = _tower_manager.get_tower(tower_id)
-	var active: bool = tower != null and tower.owner_type == TowerData.Owner.PLAYER and _is_tower_abilities_enabled()
+	var capacity: int = int(levels.get(IronwallAbilities.ID_CAPACITY, 0))
 	var view = _tower_views.get(tower_id, null)
 	if view != null and view.has_method("set_ability_levels"):
-		view.set_ability_levels(volley if active else 0, reinforce if active else 0)
+		view.set_ability_levels(volley, reinforce, capacity)
 
 func _show_tower_ability_panel(tower_id: int, feedback: String = "") -> void:
 	if not _is_tower_abilities_enabled() or _ability_panel == null:
@@ -543,7 +576,9 @@ func _show_tower_ability_panel(tower_id: int, feedback: String = "") -> void:
 	var tower_screen: Vector2 = _camera.unproject_position(tower.world_position + Vector3(0.0, 0.9, 0.0))
 	var title := "%s — Yours" % _tower_role_title(int(tower.role))
 	var subtitle := "Garrison %d / %d   •   %.2f/s" % [int(tower.soldier_count), int(tower.max_capacity), float(tower.production_rate)]
-	_ability_panel.call("show_tower", _level_id, tower_id, title, subtitle, CampaignManager.get_coins(), anchor, tower_screen, get_viewport().get_visible_rect().size, feedback)
+	if int(tower.role) == TowerData.Role.GOLD_MINE:
+		subtitle += "   •   +%.1f gold/s" % _tower_gold_income(tower)
+	_ability_panel.call("show_tower", _level_id, tower_id, title, subtitle, _player_gold, CampaignManager.get_coins(), anchor, tower_screen, get_viewport().get_visible_rect().size, feedback)
 
 func _hide_tower_ability_panel() -> void:
 	if _ability_tower_id != -1:
@@ -561,10 +596,15 @@ func _on_tower_ability_purchase(tower_id: int, ability_id: String) -> void:
 	if tower == null or tower.owner_type != TowerData.Owner.PLAYER:
 		_hide_tower_ability_panel()
 		return
-	var result: Dictionary = CampaignManager.purchase_ironwall_tower_ability(_level_id, tower_id, ability_id)
+	var result: Dictionary = CampaignManager.purchase_ironwall_tower_ability_with_resources(_level_id, tower_id, ability_id, _player_gold)
 	if bool(result.get("ok", false)):
+		_player_gold = maxf(0.0, float(result.get("battle_gold", _player_gold)))
 		_tower_abilities[tower_id] = CampaignManager.get_ironwall_tower_abilities(_level_id, tower_id)
 		_apply_tower_ability_visual(tower_id)
+		if ability_id == IronwallAbilities.ID_CAPACITY:
+			_recalculate_capacities()
+		_hud_dirty = true
+		_update_ironwall_hud()
 		AudioManager.play_ui(&"confirm")
 		var lvl: int = int(result.get("level", 1))
 		var ability_name: String = IronwallAbilities.display_name(ability_id)
@@ -575,7 +615,7 @@ func _on_tower_ability_purchase(tower_id: int, ability_id: String) -> void:
 		if _ability_panel != null and _ability_panel.visible:
 			var reason: String = str(result.get("reason", "invalid"))
 			if reason == "coins":
-				_ability_panel.call("show_message", "Not enough coins (need %d)." % int(result.get("cost", 0)), true)
+				_ability_panel.call("show_message", "Not enough battle gold or coins (cost %d)." % int(result.get("cost", 0)), true)
 			elif reason == "max":
 				_ability_panel.call("show_message", "Already at max level.", true)
 			else:
@@ -590,23 +630,30 @@ func _on_tower_ability_tick() -> void:
 	_ability_arrow_budget = 36
 	_ability_text_budget = 20
 	for tower in _tower_manager.get_towers():
-		if tower.owner_type != TowerData.Owner.PLAYER or tower.soldier_count <= 0:
+		var owner_type: int = int(tower.owner_type)
+		var levels: Dictionary = {}
+		if owner_type == TowerData.Owner.PLAYER:
+			levels = _tower_abilities.get(int(tower.id), {})
+		elif ENEMY_OWNERS.has(owner_type):
+			levels = _enemy_ability_levels(int(tower.id))
+		else:
 			continue
-		var levels: Dictionary = _tower_abilities.get(int(tower.id), {})
+		if tower.soldier_count <= 0:
+			continue
 		var volley: int = int(levels.get(IronwallAbilities.ID_VOLLY, 0))
 		if volley > 0:
-			_fire_tower_ability_volley(tower, volley)
+			_fire_tower_ability_volley(tower, volley, owner_type)
 		var reinforce: int = int(levels.get(IronwallAbilities.ID_REINFORCE, 0))
 		if reinforce > 0:
-			_fire_tower_ability_reinforce(tower, reinforce)
+			_fire_tower_ability_reinforce(tower, reinforce, owner_type)
 
-func _fire_tower_ability_volley(source, level: int) -> void:
+func _fire_tower_ability_volley(source, level: int, source_owner: int) -> void:
 	var arrows: int = IronwallAbilities.arrows_for_level(level)
 	if arrows <= 0:
 		return
 	var targets: Array = []
 	for tower in _tower_manager.get_towers():
-		if tower.owner_type != TowerData.Owner.PLAYER and int(tower.soldier_count) > 0:
+		if int(tower.owner_type) != source_owner and int(tower.soldier_count) > 0:
 			targets.append(tower)
 	if targets.is_empty():
 		return
@@ -639,43 +686,173 @@ func _fire_tower_ability_volley(source, level: int) -> void:
 	if any_hit:
 		AudioManager.play_sfx(&"combat")
 
-func _fire_tower_ability_reinforce(source, level: int) -> void:
+func _fire_tower_ability_reinforce(source, level: int, source_owner: int) -> void:
 	var count: int = IronwallAbilities.troops_for_level(level)
 	if count <= 0:
 		return
-	# Do not pour infinite free troops into an already saturated battlefield;
-	# this budget is below the direct-player reserve so manual dispatches
-	# always have free slots and Reinforce never queues behind itself forever.
-	var active_now: int = int(_army_manager.get_active_soldier_count())
+	# Bound pending free Reinforce queues so automatic streams never create an
+	# unbounded backlog behind the active-soldier caps.
 	var free_pending: int = int(_army_manager.get_free_queued_soldier_count())
-	var background_limit: int = int(_army_manager.get_background_active_limit())
-	if active_now + free_pending >= background_limit + 20:
+	if free_pending + count > REINFORCE_PENDING_CAP:
 		return
-	var target = _find_reinforce_target(source)
+	var target = _find_reinforce_target(source, source_owner)
 	if target == null:
 		return
-	_army_manager.queue_free_dispatch(int(source.id), int(target.id), TowerData.Owner.PLAYER, count)
+	_army_manager.queue_free_dispatch(int(source.id), int(target.id), source_owner, count)
+	var accent: Color = IronwallAbilities.get_accent(IronwallAbilities.ID_REINFORCE)
+	if source_owner != TowerData.Owner.PLAYER:
+		accent = Color(1.0, 0.46, 0.36)
+	_spawn_ability_arrow(source.world_position + Vector3(0.0, 4.0, 0.0), target.world_position + Vector3(0.0, 2.4, 0.0), 0, accent)
 
 ## Weakest reachable friendly tower other than source (ties -> nearest).
-## Towers already at full capacity cannot receive more reinforcements.
-func _find_reinforce_target(source):
+## Prefers towers below capacity, but falls back to the weakest reachable
+## friendly tower even when full so a bought Reinforce always visibly sends
+## free troops instead of silently idling on a saturated garrison.
+func _find_reinforce_target(source, source_owner: int):
 	var best = null
 	var best_count := 999999999
 	var best_dist := INF
+	var fallback = null
+	var fallback_count := 999999999
+	var fallback_dist := INF
 	for tower in _tower_manager.get_towers():
-		if int(tower.id) == int(source.id) or tower.owner_type != TowerData.Owner.PLAYER:
-			continue
-		if int(tower.soldier_count) >= int(tower.max_capacity):
+		if int(tower.id) == int(source.id) or int(tower.owner_type) != source_owner:
 			continue
 		if _tower_manager.is_route_blocked(source.world_position, tower.world_position):
 			continue
 		var count: int = int(tower.soldier_count)
 		var dist: float = source.world_position.distance_to(tower.world_position)
+		if count < fallback_count or (count == fallback_count and dist < fallback_dist):
+			fallback = tower
+			fallback_count = count
+			fallback_dist = dist
+		if int(tower.max_capacity) > 0 and count >= int(tower.max_capacity):
+			continue
 		if count < best_count or (count == best_count and dist < best_dist):
 			best = tower
 			best_count = count
 			best_dist = dist
-	return best
+	return best if best != null else fallback
+
+## Gold Mine income: every stationed soldier in an owned Gold Mine yields
+## 0.1 battle gold per second to that tower's owner.
+func _tower_gold_income(tower) -> float:
+	if tower == null or int(tower.role) != TowerData.Role.GOLD_MINE:
+		return 0.0
+	return maxf(0.0, float(tower.soldier_count)) * IronwallAbilities.GOLD_PER_SOLDIER_PER_SECOND
+
+func _player_gold_income() -> float:
+	var total := 0.0
+	if _tower_manager == null:
+		return total
+	for tower in _tower_manager.get_towers():
+		if tower.owner_type == TowerData.Owner.PLAYER:
+			total += _tower_gold_income(tower)
+	return total
+
+func _enemy_gold_income() -> float:
+	var total := 0.0
+	if _tower_manager == null:
+		return total
+	for tower in _tower_manager.get_towers():
+		if ENEMY_OWNERS.has(int(tower.owner_type)):
+			total += _tower_gold_income(tower)
+	return total
+
+func _enemy_ability_levels(tower_id: int) -> Dictionary:
+	var out := {"volley": 0, "reinforce": 0, "capacity": 0}
+	var value: Variant = _enemy_tower_abilities.get(tower_id, null)
+	if value == null:
+		value = _enemy_tower_abilities.get(str(tower_id), null)
+	if typeof(value) != TYPE_DICTIONARY:
+		return out
+	var entry: Dictionary = value
+	for id in IronwallAbilities.ORDER:
+		var ability_id: String = str(id)
+		out[ability_id] = clampi(int(entry.get(ability_id, 0)), 0, IronwallAbilities.MAX_LEVEL)
+	return out
+
+## Battle gold accrues continuously for both sides from their Gold Mines.
+## The AI then spends its battle gold on its own towers' abilities.
+func _tick_ironwall_economy(delta: float) -> void:
+	if _game_over or _mp_active or not _ironwall_mode:
+		return
+	_player_gold += _player_gold_income() * delta
+	_enemy_gold += _enemy_gold_income() * delta
+	_ai_ability_accum += delta
+	if _ai_ability_accum >= AI_ABILITY_PURCHASE_INTERVAL:
+		_ai_ability_accum = 0.0
+		for _i in range(4):
+			if not _try_enemy_ability_purchase():
+				break
+
+func _ai_upgrade_score(tower, ability_id: String, current_level: int) -> float:
+	var role: int = int(tower.role)
+	var score := 0.0
+	if ability_id == IronwallAbilities.ID_CAPACITY:
+		# Upgrade the AI's own Gold Mine first: more storage = more gold/s.
+		score = 600.0 if role == TowerData.Role.GOLD_MINE else 55.0
+		score -= float(current_level) * 40.0
+	elif ability_id == IronwallAbilities.ID_VOLLY:
+		if role == TowerData.Role.GOLD_MINE:
+			score = 45.0
+		elif role == TowerData.Role.CITADEL:
+			score = 250.0
+		else:
+			score = 220.0
+		score -= float(current_level) * 25.0
+		if role != TowerData.Role.GOLD_MINE and int(tower.layer_index) > 0:
+			score += float(maxi(0, 5 - int(tower.layer_index))) * 12.0
+	else:
+		if role == TowerData.Role.GOLD_MINE:
+			score = 65.0
+		elif role == TowerData.Role.CITADEL:
+			score = 110.0
+		else:
+			score = 170.0
+		score -= float(current_level) * 25.0
+	return score
+
+## Buys/upgrades one affordable ability on an AI-owned tower using AI battle
+## gold only. Returns true when a purchase was made.
+func _try_enemy_ability_purchase() -> bool:
+	if _game_over or not _ironwall_mode or _mp_active or _tower_manager == null:
+		return false
+	if _enemy_gold <= 0.0:
+		return false
+	var best_tower = null
+	var best_ability := ""
+	var best_level := 0
+	var best_cost := 0
+	var best_score := -INF
+	for tower in _tower_manager.get_towers():
+		if not ENEMY_OWNERS.has(int(tower.owner_type)):
+			continue
+		var levels: Dictionary = _enemy_ability_levels(int(tower.id))
+		for id in IronwallAbilities.ORDER:
+			var ability_id: String = str(id)
+			var lv: int = int(levels.get(ability_id, 0))
+			var cost: int = IronwallAbilities.cost_for_next_level(lv)
+			if cost < 0 or _enemy_gold + 0.0001 < float(cost):
+				continue
+			var score: float = _ai_upgrade_score(tower, ability_id, lv)
+			if score > best_score:
+				best_score = score
+				best_tower = tower
+				best_ability = ability_id
+				best_level = lv
+				best_cost = cost
+	if best_tower == null:
+		return false
+	_enemy_gold = maxf(0.0, _enemy_gold - float(best_cost))
+	var levels: Dictionary = _enemy_ability_levels(int(best_tower.id))
+	levels[best_ability] = best_level + 1
+	_enemy_tower_abilities[int(best_tower.id)] = levels
+	_apply_tower_ability_visual(int(best_tower.id))
+	if best_ability == IronwallAbilities.ID_CAPACITY:
+		_recalculate_capacities()
+	_spawn_floating_text(best_tower.world_position + Vector3(0.0, 4.4, 0.0), "Enemy %s Lv %d" % [IronwallAbilities.display_name(best_ability), best_level + 1], IronwallAbilities.get_accent(best_ability), 0.0046)
+	return true
 
 func _spawn_ability_arrow(from_pos: Vector3, to_pos: Vector3, index: int, color: Color) -> void:
 	if _ability_arrow_budget <= 0:
@@ -1134,10 +1311,6 @@ func _apply_difficulty() -> void:
 	var preset: Dictionary = DifficultyPresets.get_preset(_difficulty)
 	_enemy_production_multiplier = float(preset["enemy_production_multiplier"])
 	var enemy_start: int = int(preset["enemy_start_soldiers"])
-	if _ironwall_mode:
-		# Ironwall towers hold 100+ soldiers; enemy starting garrisons scale up
-		# with the difficulty so every stage is a real siege.
-		enemy_start *= 6
 	for tower in _tower_manager.get_towers():
 		if ENEMY_OWNERS.has(tower.owner_type):
 			tower.soldier_count = enemy_start
@@ -1156,21 +1329,42 @@ func _recalculate_capacities() -> void:
 	var player_area: float = _territory.get_owner_area(TowerData.Owner.PLAYER)
 	var player_bonus := int(floor(player_area / area_per_bonus)) * bonus
 	if not _mp_active:
-		# Royal Citadel: extra garrison capacity on every owned tower. In
-		# Ironwall Siege its +10 capacity per level is a major upgrade.
+		# Royal Citadel: standard +1 garrison capacity per level.
 		player_bonus += _royal_capacity_bonus()
 	var player_capacity: int = base + player_bonus
 	if _ironwall_mode:
-		# Capturing the Royal Vault relic doubles every owned tower's capacity.
+		# Capturing the Royal Vault relic doubles every owned tower's base capacity.
 		player_capacity = int(round(float(player_capacity) * _ironwall_capacity_multiplier()))
-	_tower_manager.set_owner_capacity(TowerData.Owner.PLAYER, player_capacity)
+	_tower_manager.set_owner_capacity(TowerData.Owner.PLAYER, player_capacity, _capacity_ability_extras(TowerData.Owner.PLAYER))
 	var enemy_areas: Dictionary = {}
 	for enemy_owner in ENEMY_OWNERS:
 		var enemy_area: float = _territory.get_owner_area(enemy_owner)
 		enemy_areas[enemy_owner] = enemy_area
 		var enemy_bonus := int(floor(enemy_area / area_per_bonus)) * bonus
-		_tower_manager.set_owner_capacity(enemy_owner, base + enemy_bonus)
+		var enemy_extras: Dictionary = _capacity_ability_extras(enemy_owner) if _ironwall_mode else {}
+		_tower_manager.set_owner_capacity(enemy_owner, base + enemy_bonus, enemy_extras)
 	_recalculate_production_rates(player_area, enemy_areas)
+
+## Per-tower Capacity ability bonuses for towers currently owned by `owner`.
+func _capacity_ability_extras(owner_type: int) -> Dictionary:
+	var extras := {}
+	if not _ironwall_mode or _mp_active or _tower_manager == null:
+		return extras
+	for tower in _tower_manager.get_towers():
+		if int(tower.owner_type) != owner_type:
+			continue
+		var ability_id: String = IronwallAbilities.ID_CAPACITY
+		var levels: Dictionary = {}
+		if owner_type == TowerData.Owner.PLAYER:
+			levels = _tower_abilities.get(int(tower.id), {})
+		elif ENEMY_OWNERS.has(owner_type):
+			levels = _enemy_ability_levels(int(tower.id))
+		else:
+			continue
+		var lv: int = int(levels.get(ability_id, 0))
+		if lv > 0:
+			extras[int(tower.id)] = IronwallAbilities.capacity_bonus_for_level(lv)
+	return extras
 
 ## Territory-based production progression (grows far slower than capacity):
 ## rate = base_rate + floor(area / area_per_production_bonus) * production_bonus.
@@ -1223,7 +1417,8 @@ func _royal_city_types() -> Array:
 		return []
 	return CampaignManager.get_owned_royal_building_ids()
 
-## Scaled Royal Citadel capacity: +1 per level in campaign, +10 in Ironwall.
+## Royal Citadel storage bonus: +1 per level in every mode now; individual
+## towers can be pushed higher with the gold-bought Capacity ability.
 func _royal_capacity_bonus() -> int:
 	var bonus: int = CampaignManager.get_royal_capacity_bonus()
 	if _ironwall_mode:
@@ -1743,6 +1938,9 @@ func _setup_ironwall_siege() -> void:
 		if ai.has_method("setup_siege"):
 			ai.setup_siege(max_layer)
 	_setup_ironwall_tower_abilities()
+	# Apply persisted/restored Capacity abilities now that ability tables are
+	# loaded (the earlier capacity pass ran while abilities were still empty).
+	_recalculate_capacities()
 	_update_ironwall_hud()
 	set_process(true)
 
@@ -1760,6 +1958,7 @@ func _process_ironwall(delta: float) -> void:
 	var camp = _tower_manager.get_tower(_camp_tower_id)
 	if citadel == null or camp == null:
 		return
+	_tick_ironwall_economy(delta)
 	if citadel.owner_type == TowerData.Owner.PLAYER:
 		_player_hold_time = minf(_player_hold_time + delta, _citadel_hold_seconds)
 	else:
@@ -1826,6 +2025,9 @@ func _update_ironwall_hud() -> void:
 	elif citadel != null:
 		status = "Capture the Citadel"
 	_hud.set_ironwall_state(status, held, _citadel_hold_seconds, color, states)
+	_hud.set_ironwall_gold(_player_gold, _player_gold_income())
+	if _ability_panel != null and _ability_panel.visible:
+		_ability_panel.call("update_resources", _player_gold, CampaignManager.get_coins())
 
 func _build_ironwall_snapshot() -> Dictionary:
 	var tower_states: Array = []
@@ -1837,7 +2039,7 @@ func _build_ironwall_snapshot() -> Dictionary:
 			"accum": float(tower.production_accum),
 		})
 	return {
-		"version": 1,
+		"version": 2,
 		"level_id": _level_id,
 		"difficulty": _difficulty,
 		"towers": tower_states,
@@ -1845,7 +2047,39 @@ func _build_ironwall_snapshot() -> Dictionary:
 		"player_hold": _player_hold_time,
 		"enemy_hold": _enemy_hold_time,
 		"ad_reward_applied": _ad_reward_applied,
+		"player_gold": _player_gold,
+		"enemy_gold": _enemy_gold,
+		"enemy_abilities": _snapshot_enemy_abilities(),
 	}
+
+func _snapshot_enemy_abilities() -> Dictionary:
+	var out := {}
+	for key in _enemy_tower_abilities.keys():
+		var tower_id: int = int(str(key))
+		if tower_id <= 0:
+			continue
+		out[str(tower_id)] = _enemy_ability_levels(tower_id)
+	return out
+
+func _restore_enemy_ability_table(value: Variant) -> Dictionary:
+	var out := {}
+	if typeof(value) != TYPE_DICTIONARY:
+		return out
+	var source: Dictionary = value
+	for key in source.keys():
+		var tower_id: int = int(str(key))
+		if tower_id <= 0:
+			continue
+		var entry_value: Variant = source[key]
+		if typeof(entry_value) != TYPE_DICTIONARY:
+			continue
+		var entry: Dictionary = entry_value
+		var levels := {"volley": 0, "reinforce": 0, "capacity": 0}
+		for id in IronwallAbilities.ORDER:
+			var ability_id: String = str(id)
+			levels[ability_id] = clampi(int(entry.get(ability_id, 0)), 0, IronwallAbilities.MAX_LEVEL)
+		out[tower_id] = levels
+	return out
 
 func _save_ironwall_snapshot() -> void:
 	if not _ironwall_mode or _mp_active or _game_over or _restoring_snapshot:
@@ -1892,6 +2126,9 @@ func _restore_ironwall_snapshot_if_any() -> void:
 	var armies_value: Variant = snapshot.get("armies", {})
 	if typeof(armies_value) == TYPE_DICTIONARY:
 		_army_manager.restore_snapshot(armies_value)
+	_player_gold = maxf(0.0, float(snapshot.get("player_gold", 0.0)))
+	_enemy_gold = maxf(0.0, float(snapshot.get("enemy_gold", 0.0)))
+	_enemy_tower_abilities = _restore_enemy_ability_table(snapshot.get("enemy_abilities", {}))
 	_city.build(_territory, _tower_manager.get_towers(), _royal_city_types(), _ironwall_mode, _tower_manager.get_walls())
 	_scenery.build(_territory, _tower_manager.get_towers())
 	_player_city_count = int(_territory.get_owner_city_count(_local_owner_type()))

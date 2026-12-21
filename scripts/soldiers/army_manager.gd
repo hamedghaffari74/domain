@@ -11,6 +11,13 @@ extends Node
 ## tight simulation loop. The total number of simultaneously marching soldiers
 ## is capped (max_active_soldiers); extra queued soldiers wait safely in their
 ## spawn queues instead of piling up nodes and freezing low-end phones.
+##
+## Queue fairness: direct player dispatches reserve their soldiers at order
+## time immediately, have top priority and keep a dedicated slice of the
+## active-soldier cap. Enemy AI waves and Ironwall free Reinforce troops have
+## their own bounded active slices, so manual orders are never stuck behind
+## minutes of automatic backlog (and neither automatic stream can starve the
+## other or the player).
 
 const SoldierSkins := preload("res://scripts/soldiers/soldier_skins.gd")
 const TowerData := preload("res://scripts/towers/tower_data.gd")
@@ -28,14 +35,29 @@ const RENDER_OWNERS: Array[int] = [
 ## Hard cap on moving soldier entities; keeps phones smooth in huge battles.
 const ACTIVE_SOLDIERS_HARD_LIMIT := 160
 ## Slots kept free for direct player dispatches while background streams
-## (enemy AI waves, free Reinforce troops) are saturated. Manual orders never
-## wait behind minutes of automatic queue backlog.
-const BACKGROUND_PRIORITY_RESERVE := 48
+## (enemy AI waves, free Reinforce troops) are saturated.
+const BACKGROUND_PRIORITY_RESERVE := 32
+## Enemy AI waves and free Reinforce troops each have a reserved active slice
+## inside the background budget (96 + 32 = 128 background, 32 player reserve).
+const AI_ACTIVE_CAP := 96
+const FREE_ACTIVE_CAP := 32
+## Backpressure for enemy AI dispatches: once this many AI soldiers are
+## already waiting in spawn queues, further AI orders are refused without
+## deducting garrison soldiers. The AI simply keeps them home and retries
+## after the active slots drain, so queue memory stays bounded all battle.
+const BACKGROUND_QUEUE_SOLDIER_CAP := 96
 const PRIORITY_PLAYER := 0
 const PRIORITY_BACKGROUND := 1
 const PRIORITY_FREE := 2
+const PRIORITY_ORDER: Array[int] = [PRIORITY_PLAYER, PRIORITY_BACKGROUND, PRIORITY_FREE]
 ## Maximum overflow arrivals resolved per frame when migrating an old snapshot.
 const OVERFLOW_ARRIVALS_PER_FRAME := 24
+## Snapshot format: version 2 says queue soldiers are either reserved at order
+## time (`reserved: true`) or free Reinforce troops (`free: true`). Older
+## snapshots (v1) had un-reserved queue backlogs created before the reservation
+## fix; their pending queue entries are dropped on restore because those
+## soldiers are still sitting in their source towers.
+const SNAPSHOT_VERSION := 2
 
 class MarchingSoldier:
 	var owner_type: int = 0
@@ -46,6 +68,8 @@ class MarchingSoldier:
 	var facing: float = 0.0
 	var walk_phase: float = 0.0
 	var walk_rate: float = 11.0
+	## Queue priority tier that spawned this soldier (for per-tier caps).
+	var tier: int = 1
 
 @export var soldier_speed := 6.5
 @export var spawn_interval := 0.08
@@ -58,11 +82,15 @@ var _tower_manager: Node
 var _queues: Array = []
 var _pool: Array = []
 var _active: Array = []
+var _active_tiers: Dictionary = {PRIORITY_PLAYER: 0, PRIORITY_BACKGROUND: 0, PRIORITY_FREE: 0}
 var _overflow_arrivals: Array = []
 var _rng := RandomNumberGenerator.new()
 ## Online guest: spawn moving soldiers as visuals only from host dispatch
 ## events; never take soldiers or resolve combat locally.
 var _visual_only := false
+## Online host: both dispatch owners are human players, so all their orders
+## keep the player priority slice and bypass AI queue backpressure.
+var _multiplayer_mode := false
 ## Royal Siege Workshop bonus: player soldiers march this much faster.
 ## Kept at 1.0 for symmetric online matches and tests.
 var player_speed_multiplier := 1.0
@@ -122,6 +150,9 @@ func setup(tower_manager: Node) -> void:
 func set_visual_only(enabled: bool) -> void:
 	_visual_only = enabled
 
+func set_multiplayer_mode(enabled: bool) -> void:
+	_multiplayer_mode = enabled
+
 ## Called on the online guest from a host relayed "dispatch" event.
 ## Visual-only queues use the top priority so a guest always sees every
 ## relayed dispatch immediately even when many soldiers are already moving.
@@ -151,22 +182,36 @@ func configure_from_config(config: Resource) -> void:
 	if typeof(interval_value) == TYPE_FLOAT or typeof(interval_value) == TYPE_INT:
 		spawn_interval = maxf(0.01, float(interval_value))
 
+## A normal dispatch order: reserve the requested soldiers from the source
+## tower immediately (so its shown garrison drops right away and the order can
+## never be duplicated), then queue them at the priority for their owner.
 func _on_dispatch_requested(source_id: int, target_id: int, owner_type: int, count: int) -> void:
-	if count <= 0:
+	if count <= 0 or _tower_manager == null:
+		return
+	# AI backpressure: when its queues are full, refuse the order before
+	# reserving anyone so troops wait safely in their towers instead of
+	# building a huge stale queue behind the active-soldier cap. Player
+	# orders (and both human sides in online matches) are never throttled.
+	var is_human_priority: bool = owner_type == TowerData.Owner.PLAYER or _multiplayer_mode
+	if not is_human_priority and get_background_queued_soldier_count() + count > BACKGROUND_QUEUE_SOLDIER_CAP:
+		return
+	var reserved: int = int(_tower_manager.reserve_soldiers(source_id, count))
+	if reserved <= 0:
 		return
 	_queues.append({
 		"source_id": source_id,
 		"target_id": target_id,
 		"owner_type": owner_type,
-		"remaining": count,
+		"remaining": reserved,
 		"accum": 0.0,
-		"priority": PRIORITY_PLAYER if owner_type == TowerData.Owner.PLAYER else PRIORITY_BACKGROUND,
+		"reserved": true,
+		"priority": PRIORITY_PLAYER if is_human_priority else PRIORITY_BACKGROUND,
 	})
 
 ## Ironwall Reinforce ability: marches `count` free soldiers from source to
 ## target without taking any from the source tower's garrison. Stops early if
 ## the source tower is lost while the queue is still spawning. Low priority:
-## free reinforcements never delay direct player orders.
+## free reinforcements never delay direct player orders or AI waves.
 func queue_free_dispatch(source_id: int, target_id: int, owner_type: int, count: int) -> void:
 	if count <= 0:
 		return
@@ -183,72 +228,113 @@ func queue_free_dispatch(source_id: int, target_id: int, owner_type: int, count:
 func _active_limit() -> int:
 	return clampi(max_active_soldiers, 16, ACTIVE_SOLDIERS_HARD_LIMIT)
 
-## Active-soldier budget for background streams (AI + free reinforcements).
-## Direct player dispatches may still use the remaining reserved slots.
+## Total active-soldier budget for background streams (AI + free Reinforce).
+## Direct player dispatches can still use the reserved slots above this limit.
 func get_background_active_limit() -> int:
-	var limit: int = _active_limit()
-	return maxi(8, limit - mini(BACKGROUND_PRIORITY_RESERVE, limit - 8))
+	var reserve: int = mini(BACKGROUND_PRIORITY_RESERVE, _active_limit() - 8)
+	return maxi(8, _active_limit() - reserve)
+
+func get_ai_active_limit() -> int:
+	return mini(AI_ACTIVE_CAP, get_background_active_limit())
+
+func get_free_active_limit() -> int:
+	return mini(FREE_ACTIVE_CAP, get_background_active_limit())
+
+func _tier_can_spawn(tier: int) -> bool:
+	var total: int = _active.size()
+	if tier == PRIORITY_PLAYER:
+		return total < _active_limit()
+	if total >= get_background_active_limit():
+		return false
+	if tier == PRIORITY_BACKGROUND:
+		return int(_active_tiers.get(PRIORITY_BACKGROUND, 0)) < get_ai_active_limit()
+	if tier == PRIORITY_FREE:
+		return int(_active_tiers.get(PRIORITY_FREE, 0)) < get_free_active_limit()
+	return false
 
 func _process(delta: float) -> void:
 	_process_spawn_queues(delta)
 	_advance_and_render(delta)
 	_drain_overflow_arrivals()
 
+## Spawns queued soldiers in strict tier order: direct player orders first,
+## then enemy AI waves, then free Reinforce troops. Each tier has its own
+## reserved active slice, so automatic backlogs can never starve any other
+## stream (or the player's manual orders).
 func _process_spawn_queues(delta: float) -> void:
-	var limit: int = _active_limit()
-	var background_limit: int = get_background_active_limit()
-	var i := 0
-	while i < _queues.size():
-		var queue: Dictionary = _queues[i]
-		var priority: int = int(queue.get("priority", PRIORITY_BACKGROUND))
-		var allowed_active: int = limit if priority == PRIORITY_PLAYER else background_limit
-		var acc: float = float(queue.get("accum", 0.0)) + delta
-		while acc >= spawn_interval and int(queue["remaining"]) > 0:
-			if _active.size() >= allowed_active:
-				# This queue's budget is full. Background queues stop at the
-				# lower background budget, leaving reserved slots for direct
-				# player dispatches so manual orders never wait minutes behind
-				# AI/free troop streams.
-				acc = spawn_interval
+	if _queues.is_empty():
+		return
+	for queue in _queues:
+		queue["accum"] = float(queue.get("accum", 0.0)) + delta
+	for tier in PRIORITY_ORDER:
+		var has_any := false
+		for queue in _queues:
+			if int(queue.get("priority", PRIORITY_BACKGROUND)) == tier:
+				has_any = true
 				break
-			acc -= spawn_interval
-			var source_id: int = int(queue["source_id"])
-			var target_id: int = int(queue["target_id"])
-			var source_owner: int = int(queue["owner_type"])
-			var tower = _tower_manager.get_tower(source_id)
-			var target = _tower_manager.get_tower(target_id)
-			if tower == null or target == null:
-				queue["remaining"] = 0
-				break
-			var visual: bool = bool(queue.get("visual", false)) or _visual_only
-			var is_free: bool = bool(queue.get("free", false))
-			if visual:
-				_spawn_soldier(source_id, target_id, source_owner)
-			elif is_free:
-				# Free ability troops never deduct from the source garrison.
-				if tower.owner_type != source_owner:
+		if not has_any:
+			continue
+		if not _tier_can_spawn(tier):
+			for queue in _queues:
+				if int(queue.get("priority", PRIORITY_BACKGROUND)) == tier:
+					queue["accum"] = minf(float(queue.get("accum", 0.0)), spawn_interval)
+			continue
+		for queue in _queues:
+			if int(queue.get("priority", PRIORITY_BACKGROUND)) != tier:
+				continue
+			var acc: float = float(queue.get("accum", 0.0))
+			while acc >= spawn_interval and int(queue["remaining"]) > 0 and _tier_can_spawn(tier):
+				acc -= spawn_interval
+				if not _spawn_from_queue(queue, tier):
 					queue["remaining"] = 0
 					break
-				_spawn_soldier(source_id, target_id, source_owner)
+				queue["remaining"] = int(queue["remaining"]) - 1
+			if int(queue["remaining"]) > 0:
+				queue["accum"] = minf(acc, spawn_interval)
 			else:
-				# Stop safely if the source was captured mid-dispatch or ran dry.
-				if tower.owner_type != source_owner or tower.soldier_count <= 0:
-					queue["remaining"] = 0
-					break
-				var taken_owner: int = _tower_manager.take_soldier(source_id)
-				if taken_owner < 0:
-					queue["remaining"] = 0
-					break
-				_spawn_soldier(source_id, target_id, taken_owner)
-			queue["remaining"] = int(queue["remaining"]) - 1
-			if _active.size() >= allowed_active:
-				acc = spawn_interval
-				break
-		queue["accum"] = minf(acc, spawn_interval)
-		if int(queue["remaining"]) <= 0:
+				queue["accum"] = 0.0
+	# Remove finished queues after all tier passes.
+	var i := _queues.size() - 1
+	while i >= 0:
+		if int(_queues[i].get("remaining", 0)) <= 0:
 			_queues.remove_at(i)
-		else:
-			i += 1
+		i -= 1
+
+func _spawn_from_queue(queue: Dictionary, tier: int) -> bool:
+	var source_id: int = int(queue["source_id"])
+	var target_id: int = int(queue["target_id"])
+	var source_owner: int = int(queue["owner_type"])
+	var tower = _tower_manager.get_tower(source_id)
+	var target = _tower_manager.get_tower(target_id)
+	if tower == null or target == null:
+		return false
+	var visual: bool = bool(queue.get("visual", false)) or _visual_only
+	if visual:
+		_spawn_soldier(source_id, target_id, source_owner, tier)
+		return true
+	var is_free: bool = bool(queue.get("free", false))
+	var is_reserved: bool = bool(queue.get("reserved", false))
+	if is_free:
+		# Free ability troops never deduct from the source garrison.
+		if tower.owner_type != source_owner:
+			return false
+		_spawn_soldier(source_id, target_id, source_owner, tier)
+		return true
+	if is_reserved:
+		# Soldiers were already deducted from the source when ordered. They
+		# still stop if the source tower changed owner before they marched out.
+		if tower.owner_type != source_owner:
+			return false
+		_spawn_soldier(source_id, target_id, source_owner, tier)
+		return true
+	# Legacy/unreserved dispatch (programmatic): take the soldier at spawn.
+	if tower.owner_type != source_owner or tower.soldier_count <= 0:
+		return false
+	var taken_owner: int = _tower_manager.take_soldier(source_id)
+	if taken_owner < 0:
+		return false
+	_spawn_soldier(source_id, target_id, taken_owner, tier)
+	return true
 
 ## Moves every marching soldier one frame and writes the batched transforms in
 ## the same pass. Arrived soldiers are resolved after the render pass.
@@ -300,6 +386,8 @@ func _advance_and_render(delta: float) -> void:
 	for item in arrived_list:
 		var arrived: MarchingSoldier = item
 		_active.erase(arrived)
+		var tier: int = arrived.tier
+		_active_tiers[tier] = maxi(0, int(_active_tiers.get(tier, 0)) - 1)
 		_pool.append(arrived)
 	for item in arrived_list:
 		_resolve_arrival(item)
@@ -338,7 +426,7 @@ func _ensure_batch_capacity(owner_type: int, needed: int) -> void:
 	_batch_capacities[owner_type] = new_capacity
 	(_batches[owner_type] as MultiMeshInstance3D).multimesh.instance_count = new_capacity
 
-func _spawn_soldier(source_id: int, target_id: int, owner_type: int) -> void:
+func _spawn_soldier(source_id: int, target_id: int, owner_type: int, tier: int = PRIORITY_BACKGROUND) -> void:
 	var source = _tower_manager.get_tower(source_id)
 	var target = _tower_manager.get_tower(target_id)
 	if source == null or target == null:
@@ -360,7 +448,9 @@ func _spawn_soldier(source_id: int, target_id: int, owner_type: int) -> void:
 		speed *= maxf(player_speed_multiplier, 0.1)
 	soldier.speed = speed
 	soldier.walk_rate = clampf(speed * 3.4, 4.0, 11.0)
+	soldier.tier = tier
 	_active.append(soldier)
+	_active_tiers[tier] = int(_active_tiers.get(tier, 0)) + 1
 
 func _random_offset(min_radius: float, max_radius: float) -> Vector3:
 	var angle := _rng.randf_range(0.0, TAU)
@@ -378,10 +468,27 @@ func get_active_soldier_count() -> int:
 func get_active_limit() -> int:
 	return _active_limit()
 
+func get_free_active_soldier_count() -> int:
+	return int(_active_tiers.get(PRIORITY_FREE, 0))
+
+func get_ai_active_soldier_count() -> int:
+	return int(_active_tiers.get(PRIORITY_BACKGROUND, 0))
+
 func get_queued_soldier_count() -> int:
 	var total := 0
 	for queue in _queues:
 		total += int(queue["remaining"])
+	return total
+
+## Non-free normal dispatch soldiers waiting in the background (AI) queues.
+func get_background_queued_soldier_count() -> int:
+	var total := 0
+	for queue in _queues:
+		if bool(queue.get("free", false)) or bool(queue.get("visual", false)):
+			continue
+		if int(queue.get("priority", PRIORITY_BACKGROUND)) != PRIORITY_BACKGROUND:
+			continue
+		total += int(queue.get("remaining", 0))
 	return total
 
 ## Pending free Reinforce troops still waiting to spawn (used to keep free
@@ -410,6 +517,8 @@ func get_snapshot() -> Dictionary:
 			"remaining": int(queue.get("remaining", 0)),
 			"accum": float(queue.get("accum", 0.0)),
 			"free": bool(queue.get("free", false)),
+			"reserved": bool(queue.get("reserved", false)),
+			"priority": int(queue.get("priority", PRIORITY_BACKGROUND)),
 		})
 	var soldiers: Array = []
 	for item in _active:
@@ -421,8 +530,9 @@ func get_snapshot() -> Dictionary:
 			"target_position": [soldier.target_position.x, soldier.target_position.y, soldier.target_position.z],
 			"speed": soldier.speed,
 			"walk_phase": soldier.walk_phase,
+			"tier": soldier.tier,
 		})
-	return {"queues": queues, "soldiers": soldiers}
+	return {"version": SNAPSHOT_VERSION, "queues": queues, "soldiers": soldiers}
 
 ## Restores a snapshot from get_snapshot(). Called once while the level scene
 ## is being rebuilt, before the first frame of gameplay.
@@ -432,34 +542,38 @@ func restore_snapshot(data: Dictionary) -> void:
 	for item in _active:
 		_pool.append(item)
 	_active.clear()
-	var queues_value: Variant = data.get("queues", [])
-	if typeof(queues_value) == TYPE_ARRAY:
-		for item in (queues_value as Array):
-			if typeof(item) != TYPE_DICTIONARY:
-				continue
-			var q: Dictionary = item
-			var remaining: int = int(q.get("remaining", 0))
-			if remaining <= 0:
-				continue
-			var restored_free: bool = bool(q.get("free", false))
-			var restored_visual: bool = bool(q.get("visual", false))
-			var restored_owner: int = int(q.get("owner_type", 0))
-			var restored_priority: int = PRIORITY_BACKGROUND
-			if restored_free:
-				restored_priority = PRIORITY_FREE
-			elif restored_visual:
-				restored_priority = PRIORITY_PLAYER
-			elif restored_owner == TowerData.Owner.PLAYER:
-				restored_priority = PRIORITY_PLAYER
-			_queues.append({
-				"source_id": int(q.get("source_id", -1)),
-				"target_id": int(q.get("target_id", -1)),
-				"owner_type": restored_owner,
-				"remaining": remaining,
-				"accum": float(q.get("accum", 0.0)),
-				"free": restored_free,
-				"priority": restored_priority,
-			})
+	for tier in PRIORITY_ORDER:
+		_active_tiers[tier] = 0
+	var version: int = int(data.get("version", 1))
+	# Version 1 queue backlogs were un-reserved AI/free orders; those pending
+	# soldiers are still standing in their source towers in the saved state, so
+	# dropping the stale queue entries loses nothing and unblocks old saves.
+	if version >= SNAPSHOT_VERSION:
+		var queues_value: Variant = data.get("queues", [])
+		if typeof(queues_value) == TYPE_ARRAY:
+			for item in (queues_value as Array):
+				if typeof(item) != TYPE_DICTIONARY:
+					continue
+				var q: Dictionary = item
+				var remaining: int = int(q.get("remaining", 0))
+				if remaining <= 0:
+					continue
+				var restored_free: bool = bool(q.get("free", false))
+				var restored_visual: bool = bool(q.get("visual", false))
+				var restored_reserved: bool = bool(q.get("reserved", false))
+				var restored_owner: int = int(q.get("owner_type", 0))
+				var restored_priority: int = int(q.get("priority", PRIORITY_BACKGROUND))
+				_queues.append({
+					"source_id": int(q.get("source_id", -1)),
+					"target_id": int(q.get("target_id", -1)),
+					"owner_type": restored_owner,
+					"remaining": remaining,
+					"accum": float(q.get("accum", 0.0)),
+					"free": restored_free,
+					"reserved": restored_reserved,
+					"visual": restored_visual,
+					"priority": restored_priority,
+				})
 	var limit: int = _active_limit()
 	var soldiers_value: Variant = data.get("soldiers", [])
 	if typeof(soldiers_value) == TYPE_ARRAY:
@@ -488,7 +602,9 @@ func restore_snapshot(data: Dictionary) -> void:
 			soldier.speed = float(s.get("speed", soldier_speed))
 			soldier.walk_phase = float(s.get("walk_phase", 0.0))
 			soldier.walk_rate = clampf(soldier.speed * 3.4, 4.0, 11.0)
+			soldier.tier = int(s.get("tier", PRIORITY_BACKGROUND)) if version >= SNAPSHOT_VERSION else PRIORITY_BACKGROUND
 			_active.append(soldier)
+			_active_tiers[soldier.tier] = int(_active_tiers.get(soldier.tier, 0)) + 1
 
 static func _vec3_from_snapshot(value: Variant, fallback: Vector3) -> Vector3:
 	if typeof(value) == TYPE_VECTOR3:

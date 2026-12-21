@@ -259,6 +259,13 @@ theme_override_font_sizes/font_size = 13
 text = "Capture a gate keep"
 horizontal_alignment = 1
 
+[node name="IronwallGold" type="Label" parent="IronwallCard/VBox/HeaderRow"]
+theme_type_variation = &"HudDetail"
+theme_override_colors/font_color = Color(1, 0.84, 0.4, 1)
+theme_override_font_sizes/font_size = 12
+text = "Gold 0.0 (+0.0/s)"
+horizontal_alignment = 2
+
 [node name="IronwallTimeLabel" type="Label" parent="IronwallCard/VBox/HeaderRow"]
 theme_type_variation = &"HudDetail"
 text = "0.0 / 9s"

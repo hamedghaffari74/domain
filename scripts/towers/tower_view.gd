@@ -50,16 +50,23 @@ var _relic_root: Node3D = null
 var _relic_mat: StandardMaterial3D = null
 var _relic_role := 0
 var _relic_base_y := 5.05
-## Ironwall Siege tower abilities: side badges for Arrow Volley / Reinforce.
+## Ironwall Siege tower abilities: side badges for Arrow Volley / Reinforce
+## and a small gold vault badge for the Capacity storage upgrade.
 var _ability_root: Node3D = null
 var _volley_marker: Node3D = null
 var _reinforce_marker: Node3D = null
+var _capacity_marker: Node3D = null
 var _volley_mat: StandardMaterial3D = null
 var _reinforce_mat: StandardMaterial3D = null
+var _capacity_mat: StandardMaterial3D = null
 var _flash_tween: Tween = null
+## Ironwall Siege: Gold Mine floating gold bars emblem.
+var _goldmine_root: Node3D = null
+var _goldmine_mat: StandardMaterial3D = null
 const CROWN_BASE_Y := 5.15
 const GATE_MARKER_Y := 5.25
 const ABILITY_MARKER_Y := 4.25
+const GOLDMINE_BASE_Y := 5.05
 
 ## Classic-tower trim palette (baked as vertex colors into one shared mesh).
 const TRIM_STONE_LIGHT := Color(0.70, 0.67, 0.61)
@@ -279,6 +286,11 @@ func setup(data) -> void:
 		_ensure_gate_marker()
 		_update_gate_marker_color(data.owner_type)
 		set_process(true)
+	elif role == TowerData.Role.GOLD_MINE:
+		# Gold Mine: floating gold bars show where battle gold comes from.
+		scale = Vector3(1.1, 1.1, 1.1)
+		_ensure_goldmine_marker()
+		set_process(true)
 	elif role == TowerData.Role.VAULT or role == TowerData.Role.DRUM or role == TowerData.Role.SIGNAL:
 		# Reclaimable Royal Relic towers stand out with a glowing, spinning
 		# gold coin / war drum / signal crystal floating above the keep.
@@ -383,7 +395,7 @@ func _set_model(id: String) -> bool:
 		_skin_root = TowerSkins.build(wanted, _skin_mats)
 		add_child(_skin_root)
 		_skin_spin = _skin_root.get_node_or_null("Spin") as Node3D
-	set_process(_skin_spin != null or _crown_active or _gate_root != null or _relic_root != null or (_ability_root != null and _ability_root.visible))
+	set_process(_skin_spin != null or _crown_active or _gate_root != null or _relic_root != null or _goldmine_root != null or (_ability_root != null and _ability_root.visible))
 	return true
 
 func _color_skin(body_color: Color, accent: Color, texture: Texture2D, animated: bool) -> void:
@@ -416,7 +428,7 @@ func set_crown(on: bool, tint: Color = Color(1.0, 0.78, 0.22)) -> void:
 		_apply_crown_tint()
 	if _crown_root != null:
 		_crown_root.visible = on
-	set_process(_skin_spin != null or _crown_active or _gate_root != null or _relic_root != null or (_ability_root != null and _ability_root.visible))
+	set_process(_skin_spin != null or _crown_active or _gate_root != null or _relic_root != null or _goldmine_root != null or (_ability_root != null and _ability_root.visible))
 
 func _apply_crown_tint() -> void:
 	if _crown_mat == null:
@@ -632,16 +644,17 @@ func _ensure_relic_marker(role: int) -> void:
 		halo_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_relic_root.add_child(halo_node)
 
-## Ironwall Siege: shows small glowing side badges for tower abilities bought
-## on this tower (left: red arrow for Arrow Volley, right: blue cross for
-## Reinforce). Pass 0 for a mode to hide that badge.
-func set_ability_levels(volley_level: int, reinforce_level: int) -> void:
+## Gives a tower visual badges for its bought abilities: left = Arrow Volley,
+## right = Reinforce, gold badge on the front = Capacity upgrade. Pass 0 for
+## a mode to hide that badge.
+func set_ability_levels(volley_level: int, reinforce_level: int, capacity_level: int = 0) -> void:
 	var volley: int = clampi(volley_level, 0, 5)
 	var reinforce: int = clampi(reinforce_level, 0, 5)
-	if volley <= 0 and reinforce <= 0:
+	var capacity: int = clampi(capacity_level, 0, 5)
+	if volley <= 0 and reinforce <= 0 and capacity <= 0:
 		if _ability_root != null:
 			_ability_root.visible = false
-		set_process(_skin_spin != null or _crown_active or _gate_root != null or _relic_root != null or (_ability_root != null and _ability_root.visible))
+		set_process(_skin_spin != null or _crown_active or _gate_root != null or _relic_root != null or _goldmine_root != null or (_ability_root != null and _ability_root.visible))
 		return
 	_ensure_ability_markers()
 	_ability_root.visible = true
@@ -657,6 +670,12 @@ func set_ability_levels(volley_level: int, reinforce_level: int) -> void:
 			_reinforce_marker.scale = Vector3.ONE * (0.95 + 0.065 * float(reinforce))
 		if _reinforce_mat != null:
 			_reinforce_mat.emission_energy_multiplier = 1.0 + 0.2 * float(reinforce)
+	if _capacity_marker != null:
+		_capacity_marker.visible = capacity > 0
+		if capacity > 0:
+			_capacity_marker.scale = Vector3.ONE * (0.85 + 0.07 * float(capacity))
+		if _capacity_mat != null:
+			_capacity_mat.emission_energy_multiplier = 0.95 + 0.22 * float(capacity)
 	set_process(true)
 
 func _make_ability_mat(color: Color) -> StandardMaterial3D:
@@ -736,9 +755,62 @@ func _ensure_ability_markers() -> void:
 	v_bar.material_override = _reinforce_mat
 	v_bar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_reinforce_marker.add_child(v_bar)
+	# Capacity badge: small golden vault safe hanging on the tower front.
+	_capacity_marker = Node3D.new()
+	_capacity_marker.name = "CapacityBadge"
+	_capacity_marker.position = Vector3(0.0, -0.84, 0.48)
+	_ability_root.add_child(_capacity_marker)
+	_capacity_mat = _make_ability_mat(Color(1.0, 0.8, 0.28))
+	var vault_mesh := BoxMesh.new()
+	vault_mesh.size = Vector3(0.46, 0.36, 0.24)
+	var vault := MeshInstance3D.new()
+	vault.mesh = vault_mesh
+	vault.material_override = _capacity_mat
+	vault.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_capacity_marker.add_child(vault)
+	var seam_mat := StandardMaterial3D.new()
+	seam_mat.albedo_color = Color(0.22, 0.15, 0.06)
+	seam_mat.roughness = 0.7
+	var seam_mesh := BoxMesh.new()
+	seam_mesh.size = Vector3(0.24, 0.08, 0.27)
+	var seam := MeshInstance3D.new()
+	seam.mesh = seam_mesh
+	seam.material_override = seam_mat
+	seam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_capacity_marker.add_child(seam)
 	_volley_marker.visible = false
 	_reinforce_marker.visible = false
+	_capacity_marker.visible = false
 	_ability_root.visible = false
+
+## Gold Mine emblem: a little stack of glowing gold bars floating over the
+## tower so gold-producing keeps are obvious from the map view.
+func _ensure_goldmine_marker() -> void:
+	if _goldmine_root != null:
+		return
+	_goldmine_root = Node3D.new()
+	_goldmine_root.name = "GoldMineMarker"
+	_goldmine_root.position = Vector3(0.0, GOLDMINE_BASE_Y, 0.0)
+	add_child(_goldmine_root)
+	_goldmine_mat = _make_ability_mat(Color(1.0, 0.78, 0.22))
+	_goldmine_mat.emission_energy_multiplier = 1.35
+	var bars: Array = [
+		[Vector3(-0.27, -0.16, 0.02), 0.52, 0.2, 0.36],
+		[Vector3(0.27, -0.16, -0.02), 0.52, 0.2, 0.36],
+		[Vector3(0.0, 0.08, 0.0), 0.56, 0.2, 0.38],
+	]
+	for item in bars:
+		var arr: Array = item
+		var pos: Vector3 = arr[0]
+		var mesh := BoxMesh.new()
+		mesh.size = Vector3(float(arr[1]), float(arr[2]), float(arr[3]))
+		var bar := MeshInstance3D.new()
+		bar.mesh = mesh
+		bar.material_override = _goldmine_mat
+		bar.position = pos
+		bar.rotation = Vector3(0.0, 0.22 if pos.x <= 0.0 else -0.22, 0.0)
+		bar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_goldmine_root.add_child(bar)
 
 ## Only runs while a model with a "Spin" node (gems, light beams) is shown
 ## or while a floating objective marker is active.
@@ -762,6 +834,13 @@ func _process(delta: float) -> void:
 			_volley_marker.rotation.y += delta * 1.15
 		if _reinforce_marker != null and _reinforce_marker.visible:
 			_reinforce_marker.rotation.y -= delta * 0.95
+		if _capacity_marker != null and _capacity_marker.visible:
+			_capacity_marker.rotation.y += delta * 0.75
+	if _goldmine_root != null:
+		_goldmine_root.rotate_y(delta * 0.65)
+		_goldmine_root.position.y = GOLDMINE_BASE_Y + sin(Time.get_ticks_msec() * 0.0036 + 2.4) * 0.1
+		if _goldmine_mat != null:
+			_goldmine_mat.emission_energy_multiplier = 1.3 + 0.35 * sin(Time.get_ticks_msec() * 0.005 + 1.0)
 
 func color_for_owner(owner_type: int) -> Color:
 	return TeamColors.for_owner(owner_type)

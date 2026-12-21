@@ -964,10 +964,10 @@ func record_ironwall_victory(level_id: int, difficulty: int) -> Dictionary:
 func _ironwall_ability_key(level_id: int, tower_id: int) -> String:
 	return "%d:%d" % [level_id, tower_id]
 
-## Levels of both tower abilities for one stage/tower: {"volley": 0..5,
-## "reinforce": 0..5}. Persisted across runs and pause/resume snapshots.
+## Levels of all tower abilities for one stage/tower: {"volley": 0..5,
+## "reinforce": 0..5, "capacity": 0..5}. Persisted across runs and resumes.
 func get_ironwall_tower_abilities(level_id: int, tower_id: int) -> Dictionary:
-	var out := {"volley": 0, "reinforce": 0}
+	var out := {"volley": 0, "reinforce": 0, "capacity": 0}
 	var section := get_extra_save(IRONWALL_EXTRA_KEY)
 	var table_value: Variant = section.get("tower_abilities", {})
 	if typeof(table_value) != TYPE_DICTIONARY:
@@ -993,15 +993,27 @@ func get_ironwall_tower_ability_cost(level_id: int, tower_id: int, ability_id: S
 	var current: int = get_ironwall_tower_ability_level(level_id, tower_id, ability_id)
 	return IronwallAbilities.cost_for_next_level(current)
 
-## Buys or upgrades one ability on one tower using the coin wallet. Returns
-## {ok, reason ("coins"/"max"/"invalid"/""), cost, level, ability_id}.
+## Buys/upgrades one tower ability in Ironwall using battle gold first and
+## wallet coins only for any shortfall. Returns {ok, reason ("coins"/"max"/
+## "invalid"/""), cost, level, ability_id, battle_gold, paid_gold, paid_coins}.
+func purchase_ironwall_tower_ability_with_resources(level_id: int, tower_id: int, ability_id: String, battle_gold: float) -> Dictionary:
+	return _purchase_ironwall_tower_ability_impl(level_id, tower_id, ability_id, maxf(0.0, battle_gold))
+
+## Backwards-compatible coin-only wrapper (existing tests / callers).
 func purchase_ironwall_tower_ability(level_id: int, tower_id: int, ability_id: String) -> Dictionary:
+	return _purchase_ironwall_tower_ability_impl(level_id, tower_id, ability_id, 0.0)
+
+func _purchase_ironwall_tower_ability_impl(level_id: int, tower_id: int, ability_id: String, battle_gold: float) -> Dictionary:
+	var gold_available: float = maxf(0.0, battle_gold)
 	var result := {
 		"ok": false,
 		"reason": "invalid",
 		"cost": 0,
 		"level": 0,
 		"ability_id": ability_id,
+		"battle_gold": gold_available,
+		"paid_gold": 0.0,
+		"paid_coins": 0,
 	}
 	if get_ironwall_level(level_id) == null or not IronwallAbilities.has_id(ability_id):
 		return result
@@ -1013,7 +1025,14 @@ func purchase_ironwall_tower_ability(level_id: int, tower_id: int, ability_id: S
 	if cost < 0:
 		result["reason"] = "max"
 		return result
-	if _coins < cost:
+	var gold_used := 0.0
+	var coins_needed := 0
+	if gold_available + 0.0001 >= float(cost):
+		gold_used = float(cost)
+	else:
+		coins_needed = maxi(0, int(ceil(float(cost) - gold_available - 0.0001)))
+		gold_used = maxf(0.0, float(cost) - float(coins_needed))
+	if coins_needed > _coins:
 		result["reason"] = "coins"
 		return result
 	var section := get_extra_save(IRONWALL_EXTRA_KEY)
@@ -1026,7 +1045,12 @@ func purchase_ironwall_tower_ability(level_id: int, tower_id: int, ability_id: S
 	table[_ironwall_ability_key(level_id, tower_id)] = levels
 	section["tower_abilities"] = table
 	set_extra_save(IRONWALL_EXTRA_KEY, section)
-	if not spend_coins(cost):
+	var paid := true
+	if coins_needed > 0:
+		paid = spend_coins(coins_needed)
+	else:
+		_save_progress()
+	if not paid:
 		# Defensive rollback (the balance was checked above, so only a
 		# concurrent wallet change could reach this).
 		section["tower_abilities"] = old_table
@@ -1036,6 +1060,9 @@ func purchase_ironwall_tower_ability(level_id: int, tower_id: int, ability_id: S
 	result["ok"] = true
 	result["reason"] = ""
 	result["level"] = current + 1
+	result["paid_gold"] = gold_used
+	result["paid_coins"] = coins_needed
+	result["battle_gold"] = maxf(0.0, gold_available - gold_used)
 	return result
 
 static func _blank_entry() -> Dictionary:

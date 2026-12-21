@@ -38,6 +38,7 @@ const ZoomButton := preload("res://scripts/ui/zoom_button.gd")
 @onready var _crown_progress: ProgressBar = $CrownCard/VBox/CrownProgress
 @onready var _ironwall_card: PanelContainer = $IronwallCard
 @onready var _ironwall_time_label: Label = $IronwallCard/VBox/HeaderRow/IronwallTimeLabel
+@onready var _ironwall_gold_label: Label = $IronwallCard/VBox/HeaderRow/IronwallGold
 @onready var _ironwall_layer_row: HBoxContainer = $IronwallCard/VBox/LayerRow
 @onready var _ironwall_status_label: Label = $IronwallCard/VBox/HeaderRow/IronwallStatus
 @onready var _ironwall_progress: ProgressBar = $IronwallCard/VBox/IronwallProgress
@@ -155,6 +156,11 @@ func _tint_ironwall_bar(color: Color) -> void:
 		_ironwall_bar_style = fill.duplicate() as StyleBoxFlat
 	_ironwall_bar_style.bg_color = color
 	_ironwall_progress.add_theme_stylebox_override("fill", _ironwall_bar_style)
+
+## Ironwall Siege: live battle-gold readout in the objective card header.
+func set_ironwall_gold(gold: float, rate: float) -> void:
+	if _ironwall_gold_label != null:
+		_ironwall_gold_label.text = "Gold %.1f (+%.1f/s)" % [maxf(0.0, gold), maxf(0.0, rate)]
 
 ## Ironwall Siege: reveal the wall-layer tracker card and build one chip per
 ## wall layer (from the player side to the enemy Citadel).

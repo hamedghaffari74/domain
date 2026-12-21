@@ -1,8 +1,9 @@
 extends PanelContainer
 ## Interactive Ironwall tower ability card. Opens above a tapped player tower
-## and lets the player buy/upgrade its two ability modes with coins. Purely a
-## view: purchases are requested through `purchase_requested`, and the level
-## controller (owner of the game state) calls back with the result.
+## and lets the player buy/upgrade its three ability modes with battle gold
+## (wallet coins cover any shortfall). Purely a view: purchases are requested
+## through `purchase_requested`, and the level controller (owner of game state)
+## calls back with the result.
 
 signal purchase_requested(tower_id: int, ability_id: String)
 signal closed
@@ -15,13 +16,14 @@ const GOLD := Color(1.0, 0.82, 0.4)
 const ERROR_COL := Color(1.0, 0.52, 0.44)
 const OK_COL := Color(0.72, 0.9, 0.66)
 const BG := Color(0.07, 0.08, 0.11, 0.98)
-const HINT := "Towers act every 3s while yours."
+const HINT := "Upgrades use battle gold first, then wallet coins."
 
 var _built := false
 var _level_id := 1
 var _tower_id := -1
 var _title_label: Label
 var _subtitle_label: Label
+var _gold_label: Label
 var _coins_label: Label
 var _close_button: Button
 var _message_label: Label
@@ -71,9 +73,16 @@ func _ensure_built() -> void:
 	_title_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	header.add_child(_title_label)
 
+	_gold_label = Label.new()
+	_gold_label.add_theme_font_size_override("font_size", 11)
+	_gold_label.add_theme_color_override("font_color", Color(1.0, 0.84, 0.32))
+	_gold_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_gold_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	header.add_child(_gold_label)
+
 	_coins_label = Label.new()
 	_coins_label.add_theme_font_size_override("font_size", 11)
-	_coins_label.add_theme_color_override("font_color", GOLD)
+	_coins_label.add_theme_color_override("font_color", Color(0.9, 0.86, 0.72))
 	_coins_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_coins_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	header.add_child(_coins_label)
@@ -172,13 +181,13 @@ func _button_box(color: Color, extra_top: int) -> StyleBoxFlat:
 	box.content_margin_bottom = 4
 	return box
 
-func show_tower(level_id: int, tower_id: int, title: String, subtitle: String, coins: int, anchor: Vector2, tower_screen: Vector2, viewport_size: Vector2, feedback: String = "") -> void:
+func show_tower(level_id: int, tower_id: int, title: String, subtitle: String, battle_gold: float, coins: int, anchor: Vector2, tower_screen: Vector2, viewport_size: Vector2, feedback: String = "") -> void:
 	_ensure_built()
 	_level_id = level_id
 	_tower_id = tower_id
 	_title_label.text = title
 	_subtitle_label.text = subtitle
-	_coins_label.text = "Coins %d" % coins
+	update_resources(battle_gold, coins)
 	_title_label.tooltip_text = title
 	var levels: Dictionary = CampaignManager.get_ironwall_tower_abilities(level_id, tower_id)
 	for id in IronwallAbilities.ORDER:
@@ -204,9 +213,11 @@ func show_tower(level_id: int, tower_id: int, title: String, subtitle: String, c
 	visible = true
 	_position_near(anchor, tower_screen, viewport_size)
 
-func update_coins(coins: int) -> void:
+func update_resources(battle_gold: float, coins: int) -> void:
+	if _gold_label != null:
+		_gold_label.text = "Gold %.1f" % maxf(0.0, battle_gold)
 	if _coins_label != null:
-		_coins_label.text = "Coins %d" % coins
+		_coins_label.text = "Coins %d" % maxi(0, coins)
 
 func show_message(text: String, is_error: bool = false) -> void:
 	_set_message(text, ERROR_COL if is_error else MUTED)
