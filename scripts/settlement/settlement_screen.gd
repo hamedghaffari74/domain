@@ -121,7 +121,7 @@ func _build_bar() -> void:
 	top.add_theme_constant_override("separation", 12)
 	column.add_child(top)
 	var back := Button.new()
-	back.text = "< World Map"
+	back.text = Loc.t("< World Map")
 	back.focus_mode = Control.FOCUS_NONE
 	back.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	UiArt.style_button(back, Color(0.8, 0.3, 0.24), 16)
@@ -133,13 +133,13 @@ func _build_bar() -> void:
 	titles.add_theme_constant_override("separation", -2)
 	top.add_child(titles)
 	var title := Label.new()
-	title.text = SettlementManager.get_village_name()
+	title.text = Loc.t(SettlementManager.get_village_name())
 	title.add_theme_font_size_override("font_size", 25)
 	title.add_theme_color_override("font_color", TEXT_DARK)
 	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	titles.add_child(title)
 	var tagline := Label.new()
-	tagline.text = str(Config.village(SettlementManager.get_active_village_id()).get("tagline", ""))
+	tagline.text = Loc.t(str(Config.village(SettlementManager.get_active_village_id()).get("tagline", "")))
 	tagline.add_theme_font_size_override("font_size", 12)
 	tagline.add_theme_color_override("font_color", TEXT_MUTED)
 	tagline.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -210,9 +210,9 @@ func _update_hud() -> void:
 		return
 	var village_id := SettlementManager.get_active_village_id()
 	_coin_label.text = str(CampaignManager.get_coins())
-	_income_label.text = "Income +%d/h" % SettlementManager.get_hourly_income(village_id)
-	_buildings_label.text = "Buildings %d" % SettlementManager.get_building_count(village_id)
-	_plots_label.text = "Free plots %d/%d" % [SettlementManager.get_free_plot_count(village_id), SettlementManager.get_plot_count(village_id)]
+	_income_label.text = Loc.t("Income +%d/h" % SettlementManager.get_hourly_income(village_id))
+	_buildings_label.text = Loc.t("Buildings %d" % SettlementManager.get_building_count(village_id))
+	_plots_label.text = Loc.t("Free plots %d/%d" % [SettlementManager.get_free_plot_count(village_id), SettlementManager.get_plot_count(village_id)])
 
 func _on_wallet_changed(_coins: int, _gems: int) -> void:
 	if _coin_label != null:
@@ -278,7 +278,7 @@ func _on_future_clicked() -> void:
 	_show_toast(Config.future_village_text())
 
 func _show_toast(text: String) -> void:
-	_toast.text = text
+	_toast.text = Loc.t(text)
 	if _toast_tween != null:
 		_toast_tween.kill()
 	_toast.modulate.a = 1.0

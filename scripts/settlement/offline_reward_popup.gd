@@ -64,13 +64,13 @@ func _build() -> void:
 	column.add_theme_constant_override("separation", 10)
 	_card.add_child(column)
 	var kicker := _label(column, 14, Color(0.6, 0.4, 0.2))
-	kicker.text = "RIVERBEND"
+	kicker.text = Loc.t("RIVERBEND")
 	kicker.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var title := _label(column, 31, TEXT_DARK)
-	title.text = "Welcome back!"
+	title.text = Loc.t("Welcome back!")
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var away := _label(column, 16, TEXT_MUTED)
-	away.text = "Your village was working for %s." % Config.format_duration(_seconds)
+	away.text = Loc.t("Your village was working for %s." % Config.format_duration(_seconds))
 	away.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -85,13 +85,13 @@ func _build() -> void:
 	_amount_label.text = str(_amount)
 	_amount_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var caption := _label(column, 15, TEXT_MUTED)
-	caption.text = "coins earned while you were away"
+	caption.text = Loc.t("coins earned while you were away")
 	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var detail := _label(column, 13, Color(0.58, 0.48, 0.36))
-	detail.text = "Offline income is capped at %d hours." % int(Config.OFFLINE_CAP_SECONDS / 3600)
+	detail.text = Loc.t("Offline income is capped at %d hours." % int(Config.OFFLINE_CAP_SECONDS / 3600))
 	detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_collect = Button.new()
-	_collect.text = "Collect %d coins" % _amount
+	_collect.text = Loc.t("Collect %d coins" % _amount)
 	_collect.focus_mode = Control.FOCUS_NONE
 	_collect.custom_minimum_size = Vector2(260, 56)
 	_collect.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
@@ -100,7 +100,7 @@ func _build() -> void:
 	_collect.pressed.connect(_on_collect_pressed)
 	column.add_child(_collect)
 	var later := Button.new()
-	later.text = "Later"
+	later.text = Loc.t("Later")
 	later.focus_mode = Control.FOCUS_NONE
 	later.custom_minimum_size = Vector2(120, 36)
 	later.size_flags_horizontal = Control.SIZE_SHRINK_CENTER

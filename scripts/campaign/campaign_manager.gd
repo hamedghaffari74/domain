@@ -81,10 +81,6 @@ var _store: ProgressStore
 var _pending_celebration: Dictionary = {}
 ## Level the campaign map should scroll to next time it opens (-1 = current).
 var _focus_level_id: int = -1
-## TEMPORARY developer testing toggle (campaign map "Dev" button, debug runs
-## only). Off by default and never saved: while on, every level/difficulty is
-## open; saved victories, medals, rewards and the saved unlock list are untouched.
-var _dev_unlock_all: bool = false
 ## Shop: bought (non-free) cosmetic ids and the equipped color / pattern.
 ## Saved under the optional "cosmetics" key: {owned, color, pattern, tower, unit}.
 var _owned_cosmetics: Array[String] = []
@@ -252,23 +248,9 @@ func _read_layout_info(level: LevelData) -> void:
 ## level was won on that same difficulty (Easy 1 -> Easy 2, Normal 1 ->
 ## Normal 2, Hard 1 -> Hard 2). Derived from saved victories only.
 func is_difficulty_unlocked(level_id: int, difficulty: int) -> bool:
-	if is_dev_unlock_all():
-		return get_level_index(level_id) >= 0
 	return _is_unlocked_by_progress(level_id, difficulty)
 
-## True while the temporary developer unlock is active (debug runs only).
-func is_dev_unlock_all() -> bool:
-	return _dev_unlock_all and OS.is_debug_build()
-
-## Developer testing toggle (session only, not saved). Ignored in release.
-func set_dev_unlock_all(on: bool) -> void:
-	if not OS.is_debug_build() or on == _dev_unlock_all:
-		return
-	_dev_unlock_all = on
-	print("CampaignManager: dev unlock-all ", "ON" if on else "OFF")
-	progression_changed.emit()
-
-## The real rule from saved victories, ignoring the developer switch.
+## The real rule from saved victories.
 func _is_level_open_by_progress(id: int) -> bool:
 	for d in DifficultyPresets.COUNT:
 		if _is_unlocked_by_progress(id, d):
@@ -1290,14 +1272,6 @@ func _load_cosmetics(value: Variant) -> void:
 	var unit_id: String = str(dict.get("unit", Cosmetics.DEFAULT_UNIT))
 	if is_cosmetic_owned(unit_id) and Cosmetics.slot_of(unit_id) == Cosmetics.TYPE_UNIT:
 		_equipped_unit = unit_id
-
-## TEMPORARY developer helper (shop "DEV +1000" button, debug runs only).
-func dev_add_coins(amount: int) -> void:
-	if not OS.is_debug_build():
-		return
-	_coins = maxi(0, _coins + amount)
-	_save_progress()
-	wallet_changed.emit(_coins, _gems)
 
 ## Test hook: switch to another save file and reload from it, so automated
 ## tests never touch the player's real progress.

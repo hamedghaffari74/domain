@@ -126,15 +126,15 @@ func _open(mode: int, plot_id: int, village_id: String) -> void:
 	_card.custom_minimum_size = Vector2(clampf(viewport_width - 48.0, 290.0, 640.0), 0)
 	match _mode:
 		Mode.BUILD:
-			_title.text = "Build in %s" % str(plot.get("name", "the village"))
-			_subtitle.text = "CHOOSE A BUILDING"
+			_title.text = Loc.t("Build in %s" % str(plot.get("name", "the village")))
+			_subtitle.text = Loc.t("CHOOSE A BUILDING")
 		Mode.INFO:
 			var building_id := str(plot.get("building", ""))
-			_title.text = Config.building_name(building_id)
-			_subtitle.text = "%s  ·  LEVEL %d OF %d" % [str(plot.get("name", "Plot")), int(plot.get("level", 1)), Config.MAX_LEVEL]
+			_title.text = Loc.t(Config.building_name(building_id))
+			_subtitle.text = Loc.t("%s  ·  LEVEL %d OF %d" % [str(plot.get("name", "Plot")), int(plot.get("level", 1)), Config.MAX_LEVEL])
 		Mode.UNLOCK:
-			_title.text = "Unlock %s" % str(plot.get("name", "this plot"))
-			_subtitle.text = "EXPAND THE VILLAGE"
+			_title.text = Loc.t("Unlock %s" % str(plot.get("name", "this plot")))
+			_subtitle.text = Loc.t("EXPAND THE VILLAGE")
 	_fill_body(plot)
 	_scroll.scroll_vertical = 0
 	_last_scroll_msec = -10000
@@ -203,7 +203,7 @@ func _fill_body(plot: Dictionary) -> void:
 
 func _fill_build(plot: Dictionary) -> void:
 	var hint := _label(_body, 14, TEXT_MUTED)
-	hint.text = "Every building earns coins while you are away. Upgrades stay on this plot forever."
+	hint.text = Loc.t("Every building earns coins while you are away. Upgrades stay on this plot forever.")
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	for building_id in Config.BUILDING_ORDER:
 		_body.add_child(_building_row(building_id))
@@ -224,16 +224,16 @@ func _building_row(building_id: String) -> PanelContainer:
 	top.add_theme_constant_override("separation", 8)
 	column.add_child(top)
 	var name_label := _label(top, 19, TEXT_DARK)
-	name_label.text = Config.building_name(building_id)
+	name_label.text = Loc.t(Config.building_name(building_id))
 	name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var income := _label(top, 15, GREEN)
-	income.text = "+%d/h" % Config.income_at(building_id, Config.MIN_LEVEL)
+	income.text = Loc.t("+%d/h" % Config.income_at(building_id, Config.MIN_LEVEL))
 	income.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var bottom := HBoxContainer.new()
 	bottom.add_theme_constant_override("separation", 8)
 	column.add_child(bottom)
 	var blurb := _label(bottom, 13, TEXT_MUTED)
-	blurb.text = Config.building_blurb(building_id)
+	blurb.text = Loc.t(Config.building_blurb(building_id))
 	blurb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	blurb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var cost := Config.build_cost(building_id)
@@ -246,7 +246,7 @@ func _building_row(building_id: String) -> PanelContainer:
 	price.text = str(cost)
 	price.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var build_button := Button.new()
-	build_button.text = "Build"
+	build_button.text = Loc.t("Build")
 	build_button.focus_mode = Control.FOCUS_NONE
 	build_button.custom_minimum_size = Vector2(88, 38)
 	build_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -280,23 +280,23 @@ func _fill_info(plot: Dictionary) -> void:
 		pip.add_theme_stylebox_override("panel", pip_box)
 		level_row.add_child(pip)
 		var pip_label := _label(pip, 15, Color.WHITE if reached else TEXT_MUTED)
-		pip_label.text = "LEVEL %d" % (i + 1)
+		pip_label.text = Loc.t("Level %d" % (i + 1))
 	var earning := HBoxContainer.new()
 	earning.alignment = BoxContainer.ALIGNMENT_CENTER
 	earning.add_theme_constant_override("separation", 6)
 	_body.add_child(earning)
 	_icon(earning, 24)
 	var current := _label(earning, 19, GREEN)
-	current.text = "+%d coins per hour" % Config.income_at(building_id, level)
+	current.text = Loc.t("+%d coins per hour" % Config.income_at(building_id, level))
 	current.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var blurb := _label(_body, 14, TEXT_MUTED)
-	blurb.text = str(info.get("blurb", ""))
+	blurb.text = Loc.t(str(info.get("blurb", "")))
 	blurb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	blurb.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	if level < Config.MAX_LEVEL:
 		var next_income := Config.income_at(building_id, level + 1)
 		var preview := _label(_body, 15, TEXT_DARK)
-		preview.text = "Upgrade to level %d: +%d coins per hour" % [level + 1, next_income]
+		preview.text = Loc.t("Upgrade to level %d: +%d coins per hour" % [level + 1, next_income])
 		preview.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		var cost := Config.upgrade_cost(building_id, level)
 		var afford := CampaignManager.get_coins() >= cost
@@ -305,14 +305,14 @@ func _fill_info(plot: Dictionary) -> void:
 		cost_row.add_theme_constant_override("separation", 6)
 		_body.add_child(cost_row)
 		var cost_label := _label(cost_row, 16, TEXT_DARK if afford else RED)
-		cost_label.text = "Upgrade cost:"
+		cost_label.text = Loc.t("Upgrade cost:")
 		cost_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		_icon(cost_row, 22)
 		var price := _label(cost_row, 18, TEXT_DARK if afford else RED)
 		price.text = str(cost)
 		price.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		var upgrade := Button.new()
-		upgrade.text = "Upgrade"
+		upgrade.text = Loc.t("Upgrade")
 		upgrade.focus_mode = Control.FOCUS_NONE
 		upgrade.custom_minimum_size = Vector2(220, 54)
 		upgrade.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
@@ -323,10 +323,10 @@ func _fill_info(plot: Dictionary) -> void:
 		_body.add_child(upgrade)
 	else:
 		var max_label := _label(_body, 18, GREEN)
-		max_label.text = "Maximum level reached"
+		max_label.text = Loc.t("Maximum level reached")
 		max_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		var done := Button.new()
-		done.text = "Fully upgraded"
+		done.text = Loc.t("Fully upgraded")
 		done.focus_mode = Control.FOCUS_NONE
 		done.custom_minimum_size = Vector2(220, 48)
 		done.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
@@ -337,22 +337,22 @@ func _fill_info(plot: Dictionary) -> void:
 func _fill_unlock(plot: Dictionary) -> void:
 	var cost := int(plot.get("cost", 0))
 	var description := _label(_body, 15, TEXT_DARK)
-	description.text = "Buy this land once and it is yours forever. Build any of the five buildings on it, then upgrade them up to level %d." % Config.MAX_LEVEL
+	description.text = Loc.t("Buy this land once and it is yours forever. Build any of the five buildings on it, then upgrade them up to level %d." % Config.MAX_LEVEL)
 	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	description.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var stats := _label(_body, 14, TEXT_MUTED)
-	stats.text = "You own %d of %d plots in %s." % [
+	stats.text = Loc.t("You own %d of %d plots in %s." % [
 		SettlementManager.get_unlocked_plot_count(_village_id),
 		SettlementManager.get_plot_count(_village_id),
 		SettlementManager.get_village_name(_village_id),
-	]
+	])
 	stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_theme_constant_override("separation", 8)
 	_body.add_child(row)
 	var price_label := _label(row, 26, TEXT_DARK)
-	price_label.text = "Price:"
+	price_label.text = Loc.t("Price:")
 	price_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_icon(row, 32)
 	var price := _label(row, 30, TEXT_DARK if CampaignManager.get_coins() >= cost else RED)
@@ -360,7 +360,7 @@ func _fill_unlock(plot: Dictionary) -> void:
 	price.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	var afford := CampaignManager.get_coins() >= cost
 	var unlock := Button.new()
-	unlock.text = "Unlock land" if afford else "Not enough coins"
+	unlock.text = Loc.t("Unlock land" if afford else "Not enough coins")
 	unlock.focus_mode = Control.FOCUS_NONE
 	unlock.custom_minimum_size = Vector2(260, 56)
 	unlock.size_flags_horizontal = Control.SIZE_SHRINK_CENTER

@@ -879,7 +879,7 @@ func _try_enemy_ability_purchase(owner_type: int) -> bool:
 	if best_ability == IronwallAbilities.ID_CAPACITY:
 		_recalculate_capacities()
 	var prefix := "Rival" if owner_type == TowerData.Owner.ENEMY2 else "Enemy"
-	_spawn_floating_text(best_tower.world_position + Vector3(0.0, 4.4, 0.0), "%s %s Lv %d" % [prefix, IronwallAbilities.display_name(best_ability), best_level + 1], IronwallAbilities.get_accent(best_ability), 0.0046)
+	_spawn_floating_text(best_tower.world_position + Vector3(0.0, 4.4, 0.0), "%s %s Lv %d" % [Loc.t(prefix), Loc.t(IronwallAbilities.display_name(best_ability)), best_level + 1], IronwallAbilities.get_accent(best_ability), 0.0046)
 	return true
 
 func _spawn_ability_arrow(from_pos: Vector3, to_pos: Vector3, index: int, color: Color) -> void:
@@ -1653,7 +1653,7 @@ func _spawn_ballista_bolt(target_pos: Vector3) -> void:
 
 func _spawn_floating_text(world_pos: Vector3, text: String, color: Color, pixel_size := 0.009) -> void:
 	var label := Label3D.new()
-	label.text = text
+	label.text = Loc.t(text)
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.font_size = 128
 	label.pixel_size = pixel_size

@@ -84,6 +84,10 @@ func _ready() -> void:
 	mouse_entered.connect(_on_mouse_entered)
 	mouse_exited.connect(_on_mouse_exited)
 	resized.connect(queue_redraw)
+	Loc.language_changed.connect(_on_language_changed)
+
+func _on_language_changed(_code: String) -> void:
+	queue_redraw()
 
 func set_ad_state(caption_text: String, reward_coins: int, is_disabled: bool) -> void:
 	_caption = caption_text
@@ -149,13 +153,14 @@ func _draw() -> void:
 	var coin_center := Vector2(coin_cx, h * 0.5)
 	UiArt.draw_coin(self, coin_center, coin_radius)
 
+	var caption_text: String = Loc.t(_caption)
 	var caption_x := 74.0
 	var caption_width: float = maxf(24.0, coin_cx - coin_radius - 8.0 - caption_x)
 	var caption_font_size := 17
 	var caption_y: float = h * 0.5 + 6.0
 	var caption_color := Color.WHITE if not disabled else Color(0.78, 0.82, 0.88)
-	draw_string(font, Vector2(caption_x + 1.0, caption_y + 1.0), _caption, HORIZONTAL_ALIGNMENT_LEFT, caption_width, caption_font_size, Color(0.0, 0.0, 0.0, 0.45))
-	draw_string(font, Vector2(caption_x, caption_y), _caption, HORIZONTAL_ALIGNMENT_LEFT, caption_width, caption_font_size, caption_color)
+	draw_string(font, Vector2(caption_x + 1.0, caption_y + 1.0), caption_text, HORIZONTAL_ALIGNMENT_LEFT, caption_width, caption_font_size, Color(0.0, 0.0, 0.0, 0.45))
+	draw_string(font, Vector2(caption_x, caption_y), caption_text, HORIZONTAL_ALIGNMENT_LEFT, caption_width, caption_font_size, caption_color)
 
 	var amount_y: float = h * 0.5 + 6.0
 	draw_string(font, Vector2(amount_x + 1.0, amount_y + 1.0), amount_text, HORIZONTAL_ALIGNMENT_LEFT, -1, amount_font_size, Color(0.0, 0.0, 0.0, 0.5))

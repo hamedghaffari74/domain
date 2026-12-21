@@ -106,7 +106,7 @@ func _make_zoom_button(node_name: String, kind: int, tip: String, accent: Color,
 	var button: Button = ZoomButton.new()
 	button.name = node_name
 	button.call("setup", kind, accent)
-	button.tooltip_text = tip
+	button.tooltip_text = Loc.t(tip)
 	button.set_meta(&"ui_sound", &"select")
 	button.pressed.connect(func() -> void: sig.emit())
 	_zoom_controls.add_child(button)
@@ -115,7 +115,7 @@ func _make_zoom_button(node_name: String, kind: int, tip: String, accent: Color,
 ## Updates the zoom buttons + percentage readout (overview = 100%).
 func set_zoom_state(zoom: float, min_zoom: float, max_zoom: float) -> void:
 	if _zoom_label != null:
-		_zoom_label.text = "%d%%" % int(round(zoom * 100.0))
+		_zoom_label.text = Loc.t("%d%%" % int(round(zoom * 100.0)))
 	if _zoom_in_button != null:
 		var can_zoom_in: bool = zoom < max_zoom - 0.001
 		_zoom_in_button.disabled = not can_zoom_in
@@ -161,7 +161,7 @@ func _tint_ironwall_bar(color: Color) -> void:
 ## Ironwall Siege: live battle-gold readout in the objective card header.
 func set_ironwall_gold(gold: float, rate: float) -> void:
 	if _ironwall_gold_label != null:
-		_ironwall_gold_label.text = "Gold %.1f (+%.1f/s)" % [maxf(0.0, gold), maxf(0.0, rate)]
+		_ironwall_gold_label.text = Loc.t("Gold %.1f (+%.1f/s)" % [maxf(0.0, gold), maxf(0.0, rate)])
 
 ## Ironwall Siege: reveal the wall-layer tracker card and build one chip per
 ## wall layer (from the player side to the enemy Citadel). `three_way` adds the
@@ -169,7 +169,7 @@ func set_ironwall_gold(gold: float, rate: float) -> void:
 func show_ironwall_siege(layer_names: Array, hold_seconds: float, three_way: bool = false) -> void:
 	_ironwall_card.visible = true
 	if _ironwall_title_label != null:
-		_ironwall_title_label.text = "3-WAY IRONWALL" if three_way else "IRONWALL SIEGE"
+		_ironwall_title_label.text = Loc.t("3-WAY IRONWALL" if three_way else "IRONWALL SIEGE")
 	_ironwall_chips.clear()
 	_ironwall_layer_cache = []
 	for child in _ironwall_layer_row.get_children():
@@ -189,7 +189,7 @@ func show_ironwall_siege(layer_names: Array, hold_seconds: float, three_way: boo
 		style.content_margin_bottom = 2
 		chip.add_theme_stylebox_override("panel", style)
 		var label := Label.new()
-		label.text = str(layer_names[i])
+		label.text = Loc.t(str(layer_names[i]))
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		label.add_theme_font_size_override("font_size", 11)
@@ -199,8 +199,8 @@ func show_ironwall_siege(layer_names: Array, hold_seconds: float, three_way: boo
 		_ironwall_chips.append({"panel": chip, "style": style, "label": label})
 	_ironwall_progress.max_value = maxf(1.0, hold_seconds)
 	_ironwall_progress.value = 0.0
-	_ironwall_time_label.text = "0.0 / %.0fs" % hold_seconds
-	_ironwall_status_label.text = "Capture a gate keep"
+	_ironwall_time_label.text = Loc.t("0.0 / %.0fs" % hold_seconds)
+	_ironwall_status_label.text = Loc.t("Capture a gate keep")
 	_ironwall_status_label.add_theme_color_override("font_color", Color(1.0, 0.9, 0.65))
 	_tint_ironwall_bar(Color(1.0, 0.82, 0.32))
 
@@ -208,9 +208,9 @@ func show_ironwall_siege(layer_names: Array, hold_seconds: float, three_way: boo
 ## layer_states: per-layer bitmask — 1 player, 2 ENEMY, 4 rival ENEMY2
 ## (e.g. 0 neutral, 3 player+enemy, 5 enemy+rival, 7 all three).
 func set_ironwall_state(status: String, held: float, total: float, color: Color, layer_states: Array) -> void:
-	_ironwall_status_label.text = status
+	_ironwall_status_label.text = Loc.t(status)
 	_ironwall_status_label.add_theme_color_override("font_color", color)
-	_ironwall_time_label.text = "%.1f / %.0fs" % [held, total]
+	_ironwall_time_label.text = Loc.t("%.1f / %.0fs" % [held, total])
 	_ironwall_progress.max_value = maxf(1.0, total)
 	_ironwall_progress.value = held
 	_tint_ironwall_bar(color)
@@ -353,7 +353,7 @@ func update_ironwall_royal_bar(buildings: Array, relics: Array, pulse_ids: Array
 		var style3: StyleBoxFlat = node["style"]
 		var label3: Label = node["label"]
 		var icon3: Control = node["icon"]
-		label3.text = str(entry2.get("text", ""))
+		label3.text = Loc.t(str(entry2.get("text", "")))
 		style3.border_color = Color(accent3.r, accent3.g, accent3.b, 0.75 if owned else 0.25)
 		style3.bg_color = Color(0.075, 0.085, 0.115, 0.95) if owned else Color(0.07, 0.075, 0.09, 0.72)
 		label3.add_theme_color_override("font_color", Color(0.97, 0.95, 0.87) if owned else Color(0.55, 0.56, 0.6))
@@ -368,7 +368,7 @@ func update_ironwall_royal_bar(buildings: Array, relics: Array, pulse_ids: Array
 		var accent4: Color = entry3.get("color", Color(0.8, 0.6, 0.3))
 		var style4: StyleBoxFlat = node2["style"]
 		var label4: Label = node2["label"]
-		label4.text = str(entry3.get("text", ""))
+		label4.text = Loc.t(str(entry3.get("text", "")))
 		style4.bg_color = Color(accent4.r * 0.26, accent4.g * 0.24, accent4.b * 0.26, 0.96) if active else Color(0.07, 0.075, 0.09, 0.72)
 		style4.border_color = Color(accent4.r, accent4.g, accent4.b, 0.85 if active else 0.28)
 		label4.add_theme_color_override("font_color", Color(1.0, 0.96, 0.86) if active else Color(0.56, 0.58, 0.62))
@@ -431,37 +431,37 @@ func hide_map_tooltip() -> void:
 func update_stats(stats: Dictionary) -> void:
 	var percent: float = stats.get("percent", 0.0)
 	var cities: int = stats.get("cities", 0)
-	_area_value_label.text = "%.0f%%" % percent
-	_area_detail_label.text = "%.0f area" % float(stats.get("area", 0.0))
+	_area_value_label.text = Loc.t("%.0f%%" % percent)
+	_area_detail_label.text = Loc.t("%.0f area" % float(stats.get("area", 0.0)))
 	_territory_bar.value = percent
-	_cities_label.text = "%d %s" % [cities, "city" if cities == 1 else "cities"]
+	_cities_label.text = Loc.t("%d %s" % [cities, "city" if cities == 1 else "cities"])
 	_soldiers_value_label.text = "%d" % int(stats.get("soldiers", 0))
 	_towers_value_label.text = "%d / %d" % [int(stats.get("towers_owned", 0)), int(stats.get("tower_total", 0))]
 	_capacity_value_label.text = "%d" % int(stats.get("capacity", 0))
-	_production_value_label.text = "%.2f/s" % float(stats.get("production", 0.0))
+	_production_value_label.text = Loc.t("%.2f/s" % float(stats.get("production", 0.0)))
 	_population_value_label.text = "%d" % int(stats.get("population", 0))
 
 func set_difficulty(label_text: String) -> void:
-	_difficulty_value_label.text = label_text
+	_difficulty_value_label.text = Loc.t(label_text)
 
 ## Back button label: "Campaign" normally, "Crown Hunt" in Crown Hunt stages.
 func set_back_label(text: String) -> void:
-	_back_button.text = text
+	_back_button.text = Loc.t(text)
 
 ## Crown Hunt: reveal the crown objective card and initialise its timer.
 func show_crown_hunt(hold_seconds: float) -> void:
 	_crown_card.visible = true
 	_crown_progress.max_value = maxf(1.0, hold_seconds)
 	_crown_progress.value = 0.0
-	_crown_time_label.text = "0.0 / %.0fs" % hold_seconds
-	_crown_status_label.text = "Crown is neutral"
+	_crown_time_label.text = Loc.t("0.0 / %.0fs" % hold_seconds)
+	_crown_status_label.text = Loc.t("Crown is neutral")
 	_crown_status_label.add_theme_color_override("font_color", Color(1.0, 0.9, 0.65))
 
 ## Crown Hunt: update who holds the crown and how long they have held it.
 func set_crown_state(status: String, held: float, total: float, color: Color) -> void:
-	_crown_status_label.text = status
+	_crown_status_label.text = Loc.t(status)
 	_crown_status_label.add_theme_color_override("font_color", color)
-	_crown_time_label.text = "%.1f / %.0fs" % [held, total]
+	_crown_time_label.text = Loc.t("%.1f / %.0fs" % [held, total])
 	_crown_progress.max_value = maxf(1.0, total)
 	_crown_progress.value = held
 
@@ -480,13 +480,13 @@ func _on_ad_button_pressed() -> void:
 func set_ad_button_state(text: String, disabled: bool, visible_state: bool = true) -> void:
 	# The button is icon-only; keep the descriptive text as a tooltip/accessibility hint.
 	_ad_button.text = ""
-	_ad_button.tooltip_text = text
+	_ad_button.tooltip_text = Loc.t(text)
 	_ad_button.disabled = disabled
 	_ad_button.visible = visible_state
 	_ad_button.queue_redraw()
 
 func show_ad_notice(text: String, is_error: bool = false) -> void:
-	_ad_notice_label.text = text
+	_ad_notice_label.text = Loc.t(text)
 	_ad_notice_label.modulate = Color(1.0, 0.55, 0.45) if is_error else Color(0.75, 1.0, 0.72)
 	_ad_notice_label.visible = true
 	var tween := create_tween()

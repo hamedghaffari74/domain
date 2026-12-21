@@ -102,20 +102,20 @@ func show_victory(level_title: String, result: Dictionary, message: String) -> v
 	var d: int = DifficultyPresets.clamp_level(int(result.get("difficulty", 1)))
 	var medal_name := DifficultyPresets.medal_for(d)
 	_card.add_theme_stylebox_override("panel", UiArt.panel_style(Color(0.18, 0.13, 0.1, 0.97), UiArt.medal_color(d)))
-	_title.text = "VICTORY"
+	_title.text = Loc.t("VICTORY")
 	_title.add_theme_color_override("font_color", Color(1.0, 0.86, 0.35))
-	_subtitle.text = level_title
+	_subtitle.text = Loc.t(level_title)
 	_subtitle.show()
-	_difficulty_label.text = "%s difficulty" % DifficultyPresets.label_for(d)
+	_difficulty_label.text = Loc.t("%s difficulty" % DifficultyPresets.label_for(d))
 	_difficulty_label.add_theme_color_override("font_color", UiArt.difficulty_color(d).lightened(0.3))
 	_difficulty_label.show()
 	_medal_holder.show()
 	_medal.setup(GameIcon.Kind.MEDAL, d, true, true)
 	_medal_label.show()
 	if bool(result.get("medal_new", false)):
-		_medal_label.text = "%s medal earned!" % medal_name
+		_medal_label.text = Loc.t("%s medal earned!" % medal_name)
 	else:
-		_medal_label.text = "%s medal (already earned)" % medal_name
+		_medal_label.text = Loc.t("%s medal (already earned)" % medal_name)
 	_coins = int(result.get("coins", 0))
 	_gems = int(result.get("gems", 0))
 	_reward_row.visible = _coins > 0 or _gems > 0
@@ -124,10 +124,10 @@ func show_victory(level_title: String, result: Dictionary, message: String) -> v
 	_coin_label.text = "+0"
 	_gem_label.text = "+0"
 	if bool(result.get("reward_already_claimed", false)):
-		_medal_label.text += "\nReward for this difficulty was already claimed."
-	_message.text = message
-	_retry_button.text = "Replay"
-	_campaign_button.text = "Continue"
+		_medal_label.text += Loc.t("\nReward for this difficulty was already claimed.")
+	_message.text = Loc.t(message)
+	_retry_button.text = Loc.t("Replay")
+	_campaign_button.text = Loc.t("Continue")
 	_open(true)
 
 ## Ironwall Siege victory: bronze shield instead of a medal, plus the
@@ -135,20 +135,20 @@ func show_victory(level_title: String, result: Dictionary, message: String) -> v
 func show_ironwall_victory(level_title: String, result: Dictionary, message: String) -> void:
 	var d: int = DifficultyPresets.clamp_level(int(result.get("difficulty", 1)))
 	_card.add_theme_stylebox_override("panel", UiArt.panel_style(Color(0.15, 0.14, 0.12, 0.97), Color(0.86, 0.66, 0.34)))
-	_title.text = "VICTORY"
+	_title.text = Loc.t("VICTORY")
 	_title.add_theme_color_override("font_color", Color(1.0, 0.84, 0.45))
-	_subtitle.text = level_title
+	_subtitle.text = Loc.t(level_title)
 	_subtitle.show()
-	_difficulty_label.text = "%s difficulty" % DifficultyPresets.label_for(d)
+	_difficulty_label.text = Loc.t("%s difficulty" % DifficultyPresets.label_for(d))
 	_difficulty_label.add_theme_color_override("font_color", UiArt.difficulty_color(d).lightened(0.3))
 	_difficulty_label.show()
 	_medal_holder.show()
 	_medal.setup(GameIcon.Kind.IRONWALL, d, true, true)
 	_medal_label.show()
 	if bool(result.get("first_clear", false)):
-		_medal_label.text = "Ironwall Citadel secured!"
+		_medal_label.text = Loc.t("Ironwall Citadel secured!")
 	else:
-		_medal_label.text = "Ironwall stage cleared again"
+		_medal_label.text = Loc.t("Ironwall stage cleared again")
 	_coins = int(result.get("coins", 0))
 	_gems = int(result.get("gems", 0))
 	_reward_row.visible = _coins > 0 or _gems > 0
@@ -157,17 +157,17 @@ func show_ironwall_victory(level_title: String, result: Dictionary, message: Str
 	_coin_label.text = "+0"
 	_gem_label.text = "+0"
 	if bool(result.get("reward_already_claimed", false)):
-		_medal_label.text += "\nReward for this difficulty was already claimed."
-	_message.text = message
-	_retry_button.text = "Replay"
-	_campaign_button.text = "Ironwall Siege"
+		_medal_label.text += Loc.t("\nReward for this difficulty was already claimed.")
+	_message.text = Loc.t(message)
+	_retry_button.text = Loc.t("Replay")
+	_campaign_button.text = Loc.t("Ironwall Siege")
 	_open(true)
 
 ## Ironwall Siege defeat: no rewards are paid, but the run is over.
 func show_ironwall_defeat(message: String) -> void:
 	_coins = 0
 	_gems = 0
-	_title.text = "DEFEAT"
+	_title.text = Loc.t("DEFEAT")
 	_title.add_theme_color_override("font_color", Color(0.95, 0.48, 0.4))
 	_card.add_theme_stylebox_override("panel", UiArt.panel_style(Color(0.1, 0.1, 0.13, 0.97), Color(0.46, 0.48, 0.54)))
 	_subtitle.hide()
@@ -175,10 +175,10 @@ func show_ironwall_defeat(message: String) -> void:
 	_medal_holder.hide()
 	_medal_label.hide()
 	_reward_row.hide()
-	_message.text = message + "\nNo reward this time. Rebuild and try again!"
-	_retry_button.text = "Retry"
+	_message.text = Loc.t(message + "\nNo reward this time. Rebuild and try again!")
+	_retry_button.text = Loc.t("Retry")
 	_retry_button.visible = true
-	_campaign_button.text = "Ironwall Siege"
+	_campaign_button.text = Loc.t("Ironwall Siege")
 	_open(false)
 
 ## Crown Hunt result: no medals or coin/gem rewards, just the objective outcome.
@@ -186,16 +186,16 @@ func show_crown_result(victory: bool, title: String, message: String) -> void:
 	_coins = 0
 	_gems = 0
 	if victory:
-		_title.text = "CROWN CLAIMED"
+		_title.text = Loc.t("CROWN CLAIMED")
 		_title.add_theme_color_override("font_color", Color(1.0, 0.84, 0.32))
 		_card.add_theme_stylebox_override("panel", UiArt.panel_style(Color(0.18, 0.13, 0.1, 0.97), Color(1.0, 0.8, 0.3)))
 		if not title.is_empty():
-			_subtitle.text = title
+			_subtitle.text = Loc.t(title)
 			_subtitle.show()
 		else:
 			_subtitle.hide()
 	else:
-		_title.text = "DEFEAT"
+		_title.text = Loc.t("DEFEAT")
 		_title.add_theme_color_override("font_color", TeamColors.ENEMY.lightened(0.35))
 		_card.add_theme_stylebox_override("panel", UiArt.panel_style(Color(0.08, 0.1, 0.16, 0.97), TeamColors.ENEMY))
 		_subtitle.hide()
@@ -203,9 +203,9 @@ func show_crown_result(victory: bool, title: String, message: String) -> void:
 	_medal_holder.hide()
 	_medal_label.hide()
 	_reward_row.hide()
-	_message.text = message
-	_retry_button.text = "Replay"
-	_campaign_button.text = "Crown Hunt"
+	_message.text = Loc.t(message)
+	_retry_button.text = Loc.t("Replay")
+	_campaign_button.text = Loc.t("Crown Hunt")
 	_open(false)
 
 ## Online 1v1 result: custom title/subtitle/message, no medals or rewards.
@@ -213,22 +213,22 @@ func show_crown_result(victory: bool, title: String, message: String) -> void:
 func show_online_result(title_text: String, subtitle_text: String, message: String, accent: Color, allow_rematch: bool) -> void:
 	_coins = 0
 	_gems = 0
-	_title.text = title_text
+	_title.text = Loc.t(title_text)
 	_title.add_theme_color_override("font_color", accent)
 	_card.add_theme_stylebox_override("panel", UiArt.panel_style(Color(0.12, 0.11, 0.1, 0.97), accent))
 	if subtitle_text.is_empty():
 		_subtitle.hide()
 	else:
-		_subtitle.text = subtitle_text
+		_subtitle.text = Loc.t(subtitle_text)
 		_subtitle.show()
 	_difficulty_label.hide()
 	_medal_holder.hide()
 	_medal_label.hide()
 	_reward_row.hide()
-	_message.text = message
-	_retry_button.text = "Rematch"
+	_message.text = Loc.t(message)
+	_retry_button.text = Loc.t("Rematch")
 	_retry_button.visible = allow_rematch
-	_campaign_button.text = "Main Menu"
+	_campaign_button.text = Loc.t("Main Menu")
 	_open(false)
 
 ## Defeat (and the plain legacy result without medal details).
@@ -237,11 +237,11 @@ func show_result(victory: bool, message: String) -> void:
 	_coins = 0
 	_gems = 0
 	if victory:
-		_title.text = "VICTORY"
+		_title.text = Loc.t("VICTORY")
 		_title.add_theme_color_override("font_color", TeamColors.player_primary.lightened(0.3))
 		_card.add_theme_stylebox_override("panel", UiArt.panel_style(Color(0.18, 0.13, 0.1, 0.97), Color(1, 0.8, 0.3)))
 	else:
-		_title.text = "DEFEAT"
+		_title.text = Loc.t("DEFEAT")
 		_title.add_theme_color_override("font_color", TeamColors.ENEMY.lightened(0.35))
 		_card.add_theme_stylebox_override("panel", UiArt.panel_style(Color(0.08, 0.1, 0.16, 0.97), TeamColors.ENEMY))
 	_subtitle.hide()
@@ -249,9 +249,9 @@ func show_result(victory: bool, message: String) -> void:
 	_medal_holder.hide()
 	_medal_label.hide()
 	_reward_row.hide()
-	_message.text = message if victory else message + "\nNo medal or reward this time. Try again!"
-	_retry_button.text = "Retry"
-	_campaign_button.text = "Return to Campaign"
+	_message.text = Loc.t(message if victory else message + "\nNo medal or reward this time. Try again!")
+	_retry_button.text = Loc.t("Retry")
+	_campaign_button.text = Loc.t("Return to Campaign")
 	_open(false)
 
 func _open(play_medal: bool) -> void:

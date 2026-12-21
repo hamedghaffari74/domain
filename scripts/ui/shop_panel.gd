@@ -85,8 +85,7 @@ func _build() -> void:
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 12)
 	_card.add_child(col)
-	# Header: market-stall icon (instead of the word "Shop"), (debug) coins
-	# helper, coin pill, close.
+	# Header: market-stall icon (instead of the word "Shop"), coin pill, close.
 	var header := HBoxContainer.new()
 	header.add_theme_constant_override("separation", 12)
 	col.add_child(header)
@@ -98,16 +97,6 @@ func _build() -> void:
 	shop_badge.custom_minimum_size = Vector2(58, 52)
 	shop_badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	header_left.add_child(shop_badge)
-	# TEMPORARY developer helper; never shown in release exports.
-	if OS.is_debug_build():
-		var dev := Button.new()
-		dev.text = "DEV +1000"
-		dev.focus_mode = Control.FOCUS_NONE
-		dev.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		dev.tooltip_text = "Developer testing: add 1000 coins"
-		UiArt.style_button(dev, Color(0.48, 0.32, 0.72), 14)
-		dev.pressed.connect(_on_dev_coins_pressed)
-		header.add_child(dev)
 	header.add_child(_coin_pill())
 	var close := Button.new()
 	close.text = "X"
@@ -138,7 +127,7 @@ func _build() -> void:
 	for t in TABS:
 		var key: String = String(t[0])
 		var b := Button.new()
-		b.text = String(t[1])
+		b.text = Loc.t(String(t[1]))
 		b.focus_mode = Control.FOCUS_NONE
 		b.set_meta(&"ui_sound", &"select")
 		b.pressed.connect(_select_tab.bind(key))
@@ -210,7 +199,7 @@ func _make_card(item: Dictionary) -> Control:
 	swatch.set_look(TeamColors.player_primary, TeamColors.player_secondary, TeamColors.player_two_tone)
 	swatch.setup(item)
 	var label := Label.new()
-	label.text = String(item["name"])
+	label.text = Loc.t(String(item["name"]))
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.add_theme_font_size_override("font_size", 15)
 	label.add_theme_color_override("font_color", TEXT_DARK)
@@ -218,17 +207,17 @@ func _make_card(item: Dictionary) -> Control:
 	var button := Button.new()
 	button.focus_mode = Control.FOCUS_NONE
 	if equipped:
-		button.text = "Equipped"
+		button.text = Loc.t("Equipped")
 		UiArt.style_button(button, EQUIPPED_COLOR, 14)
 		button.add_theme_stylebox_override("disabled", button.get_theme_stylebox("normal"))
 		button.disabled = true
 	elif owned:
-		button.text = "Equip"
+		button.text = Loc.t("Equip")
 		UiArt.style_button(button, Color(0.25, 0.55, 0.6), 14)
 		button.set_meta(&"ui_sound", &"select")
 		button.pressed.connect(_on_equip_pressed.bind(id))
 	else:
-		button.text = "Buy %d" % CampaignManager.get_cosmetic_price(id)
+		button.text = Loc.t("Buy %d" % CampaignManager.get_cosmetic_price(id))
 		UiArt.style_button(button, Color(0.96, 0.62, 0.18), 14)
 		# _on_buy_pressed() plays confirm or error depending on the result.
 		button.set_meta(&"ui_sound", &"")
@@ -287,10 +276,10 @@ func _update_preview() -> void:
 		_preview.setup(unit_item)
 	else:
 		_preview.setup(pattern_item if pattern_id != Cosmetics.DEFAULT_PATTERN else color_item)
-	_preview_label.text = "Your look: %s + %s  |  Tower: %s  |  Troops: %s" % [String(color_item.get("name", "?")), String(pattern_item.get("name", "Plain")), String(tower_item.get("name", "Classic Tower")), String(unit_item.get("name", "Footman"))]
+	_preview_label.text = Loc.t("Your look: %s + %s  |  Tower: %s  |  Troops: %s" % [String(color_item.get("name", "?")), String(pattern_item.get("name", "Plain")), String(tower_item.get("name", "Classic Tower")), String(unit_item.get("name", "Footman"))])
 
 func _show_message(text: String, good: bool) -> void:
-	_message.text = text
+	_message.text = Loc.t(text)
 	_message.add_theme_color_override("font_color", Color(0.2, 0.55, 0.25) if good else Color(0.75, 0.2, 0.15))
 
 # --- Actions -------------------------------------------------------------------
@@ -325,10 +314,6 @@ func _on_equip_pressed(id: String) -> void:
 		return
 	if CampaignManager.equip_cosmetic(id):
 		_show_message("Equipped %s" % String(Cosmetics.get_item(id).get("name", id)), true)
-
-func _on_dev_coins_pressed() -> void:
-	CampaignManager.dev_add_coins(1000)
-	_show_message("DEV: +1000 coins", true)
 
 func _on_wallet_changed(_c: int, _g: int) -> void:
 	_update_coins()

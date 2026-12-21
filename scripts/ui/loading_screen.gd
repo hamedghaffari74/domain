@@ -68,7 +68,7 @@ func _build() -> void:
 	col.add_child(_spinner)
 
 	_kicker = Label.new()
-	_kicker.text = "ENTERING BATTLE"
+	_kicker.text = Loc.t("ENTERING BATTLE")
 	_kicker.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_kicker.add_theme_font_size_override("font_size", 15)
 	_kicker.add_theme_color_override("font_color", GOLD)
@@ -109,7 +109,7 @@ func _build() -> void:
 	col.add_child(_bar)
 
 	_hint = Label.new()
-	_hint.text = "Preparing the map, towers and armies..."
+	_hint.text = Loc.t("Preparing the map, towers and armies...")
 	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_hint.add_theme_font_size_override("font_size", 13)
 	_hint.add_theme_color_override("font_color", MUTED)
@@ -119,8 +119,8 @@ func is_showing() -> bool:
 	return _showing
 
 func begin_loading(level_title: String, subtitle: String) -> void:
-	_level_label.text = level_title
-	_sub_label.text = subtitle
+	_level_label.text = Loc.t(level_title)
+	_sub_label.text = Loc.t(subtitle)
 	_bar.value = 0.0
 	_showing = true
 	visible = true

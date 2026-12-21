@@ -57,8 +57,6 @@ var _ironwall_pill: Control
 var _gems_pill: Control
 var _toast: Label
 var _toast_tween: Tween
-## TEMPORARY developer button (debug runs only): toggles unlock-all for testing.
-var _dev_button: Button
 var _coin_pill: Control
 var _shop: ShopPanel
 var _royal_button: Button
@@ -229,15 +227,6 @@ func _build_top_bar() -> void:
 	back.set_meta(&"ui_sound", &"back")
 	back.pressed.connect(_on_back_pressed)
 	row.add_child(back)
-	# TEMPORARY developer testing button; never shown in release exports.
-	if OS.is_debug_build():
-		_dev_button = Button.new()
-		_dev_button.focus_mode = Control.FOCUS_NONE
-		_dev_button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		_dev_button.tooltip_text = "Developer testing: unlock every level and difficulty (temporary, not saved)"
-		_dev_button.pressed.connect(_on_dev_unlock_pressed)
-		row.add_child(_dev_button)
-		_update_dev_button()
 	# Map switcher tabs + village button, shown as icon buttons.
 	_campaign_tab = Button.new()
 	_campaign_tab.focus_mode = Control.FOCUS_NONE
@@ -278,7 +267,7 @@ func _build_top_bar() -> void:
 	_attach_nav_icon(_village_button, NavIcon.Kind.VILLAGE)
 	row.add_child(_village_button)
 	_title_label = Label.new()
-	_title_label.text = "Campaign"
+	_title_label.text = Loc.t("Campaign")
 	_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_title_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -415,17 +404,15 @@ func _update_top_bar() -> void:
 	var is_crown: bool = _map_mode == MapMode.CROWN
 	var is_ironwall: bool = _map_mode == MapMode.IRONWALL
 	if is_ironwall:
-		_title_label.text = "Ironwall Siege"
+		_title_label.text = Loc.t("Ironwall Siege")
 	elif is_crown:
-		_title_label.text = "Crown Hunt"
+		_title_label.text = Loc.t("Crown Hunt")
 	else:
-		_title_label.text = "Campaign"
+		_title_label.text = Loc.t("Campaign")
 	if _village_button != null:
 		_village_button.visible = is_campaign
 	if _shop_button != null:
 		_shop_button.visible = is_campaign
-	if _dev_button != null:
-		_dev_button.visible = is_campaign
 	for pill in _campaign_pills:
 		pill.visible = is_campaign
 	if _gems_pill != null:
@@ -901,7 +888,7 @@ func _update_wallet() -> void:
 		_ironwall_count_label.text = "%d/%d" % [CampaignManager.get_ironwall_cleared_count(), CampaignManager.get_ironwall_max_clears()]
 
 func _show_toast(text: String) -> void:
-	_toast.text = text
+	_toast.text = Loc.t(text)
 	if _toast_tween != null:
 		_toast_tween.kill()
 	_toast.modulate.a = 1.0
@@ -1003,7 +990,7 @@ func _update_map_ad_button() -> void:
 	if _map_ad_button == null:
 		return
 	_map_ad_reward_coins = CampaignManager.get_map_ad_reward_coins()
-	_map_ad_button.tooltip_text = "Watch a video ad to earn +%d coins" % _map_ad_reward_coins
+	_map_ad_button.tooltip_text = Loc.t("Watch a video ad to earn +%d coins" % _map_ad_reward_coins)
 	if not has_node("/root/RewardedAdsManager"):
 		_map_ad_button.set_ad_state("Ad unavailable", _map_ad_reward_coins, true)
 		return
@@ -1215,18 +1202,3 @@ func _maybe_show_offline_reward() -> void:
 
 func _on_back_pressed() -> void:
 	get_tree().change_scene_to_file("res://scenes/menus/main_menu.tscn")
-
-# --- TEMPORARY developer unlock-all (testing only) -------------------------
-
-func _on_dev_unlock_pressed() -> void:
-	var on: bool = not CampaignManager.is_dev_unlock_all()
-	CampaignManager.set_dev_unlock_all(on)
-	_update_dev_button()
-	_show_toast("DEV: all levels unlocked" if on else "DEV: normal locks restored")
-
-func _update_dev_button() -> void:
-	if _dev_button == null:
-		return
-	var on: bool = CampaignManager.is_dev_unlock_all()
-	_dev_button.text = "DEV: Locks OFF" if on else "DEV: Unlock All"
-	UiArt.style_button(_dev_button, Color(0.25, 0.6, 0.3) if on else Color(0.48, 0.32, 0.72), 16)

@@ -74,12 +74,16 @@ var _display_note: Label
 var _tooltips_toggle: CheckButton
 var _scroll_slider: HSlider
 var _scroll_value: Label
+var _lang_en_button: Button
+var _lang_fa_button: Button
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	visible = false
 	_build()
+	_refresh_language_buttons()
+	Loc.language_changed.connect(_on_language_changed)
 	get_viewport().size_changed.connect(_apply_layout)
 	_save_timer = Timer.new()
 	_save_timer.one_shot = true
@@ -378,6 +382,26 @@ func _build_display_page(page: VBoxContainer) -> void:
 
 func _build_gameplay_page(page: VBoxContainer) -> void:
 	page.add_child(_caption("INTERFACE"))
+	var lang_row := HBoxContainer.new()
+	lang_row.add_theme_constant_override("separation", 10)
+	page.add_child(lang_row)
+	var lang_label := _make_label("Language", 17, TEXT_COLOR)
+	lang_label.custom_minimum_size = Vector2(160.0, 0.0)
+	lang_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lang_label.tooltip_text = "Select the language of the game."
+	lang_row.add_child(lang_label)
+	_lang_en_button = _action_button("English", Color(0.20, 0.24, 0.31), 15)
+	_lang_en_button.custom_minimum_size = Vector2(120.0, 40.0)
+	_lang_en_button.tooltip_text = "Select the language of the game."
+	_lang_en_button.set_meta(&"ui_sound", &"select")
+	_lang_en_button.pressed.connect(_on_language_pressed.bind(Loc.EN))
+	lang_row.add_child(_lang_en_button)
+	_lang_fa_button = _action_button("فارسی", Color(0.20, 0.24, 0.31), 15)
+	_lang_fa_button.custom_minimum_size = Vector2(120.0, 40.0)
+	_lang_fa_button.tooltip_text = "Select the language of the game."
+	_lang_fa_button.set_meta(&"ui_sound", &"select")
+	_lang_fa_button.pressed.connect(_on_language_pressed.bind(Loc.FA))
+	lang_row.add_child(_lang_fa_button)
 	_tooltips_toggle = _make_check("Show tooltips")
 	_tooltips_toggle.tooltip_text = "Show hover hints on buttons, levels and menu items."
 	_tooltips_toggle.toggled.connect(_on_tooltips_toggled)
@@ -606,6 +630,26 @@ func _refresh_display() -> void:
 	_update_resolution_enabled()
 	_syncing = false
 
+# --- Language -----------------------------------------------------------------------
+
+func _on_language_pressed(code: String) -> void:
+	if Loc.get_language() == code:
+		return
+	Loc.set_language(code)
+	_refresh_language_buttons()
+
+func _on_language_changed(_code: String) -> void:
+	_refresh_language_buttons()
+
+func _refresh_language_buttons() -> void:
+	if _lang_en_button == null or _lang_fa_button == null:
+		return
+	var active := Color(0.72, 0.54, 0.20)
+	var inactive := Color(0.20, 0.24, 0.31)
+	var current: String = Loc.get_language()
+	UiArt.style_button(_lang_en_button, active if current == Loc.EN else inactive, 15)
+	UiArt.style_button(_lang_fa_button, active if current == Loc.FA else inactive, 15)
+
 # --- Gameplay -------------------------------------------------------------------------
 
 func _on_tooltips_toggled(pressed: bool) -> void:
@@ -644,6 +688,7 @@ func _refresh_all() -> void:
 	_refresh_audio()
 	_refresh_display()
 	_refresh_gameplay()
+	_refresh_language_buttons()
 
 func _queue_save() -> void:
 	if _save_timer != null:

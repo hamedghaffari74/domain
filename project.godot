@@ -19,6 +19,7 @@ config/icon="res://icon.png"
 
 AudioManager="*res://scripts/audio/audio_manager.gd"
 GameSettings="*res://scripts/core/game_settings.gd"
+Loc="*res://scripts/core/localization.gd"
 CampaignManager="*res://scripts/campaign/campaign_manager.gd"
 SettlementManager="*res://scripts/settlement/settlement_manager.gd"
 RewardedAdsManager="*res://scripts/ads/rewarded_ads_manager.gd"

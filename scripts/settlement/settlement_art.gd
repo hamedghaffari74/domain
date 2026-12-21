@@ -58,15 +58,17 @@ static func ellipse(ci: CanvasItem, c: Vector2, rx: float, ry: float, color: Col
 
 static func text_centered(ci: CanvasItem, center: Vector2, text: String, font_size: int, color: Color, outline: int = 0, outline_color: Color = Color(0, 0, 0, 0.55)) -> void:
 	var font := ThemeDB.fallback_font
-	var width: float = font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+	var shown: String = Loc.t(text)
+	var width: float = font.get_string_size(shown, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
 	var pos := Vector2(center.x - width * 0.5, center.y + (font.get_ascent(font_size) - font.get_descent(font_size)) * 0.5)
 	if outline > 0:
-		ci.draw_string_outline(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, outline, outline_color)
-	ci.draw_string(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, color)
+		ci.draw_string_outline(font, pos, shown, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, outline, outline_color)
+	ci.draw_string(font, pos, shown, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, color)
 
 static func pill(ci: CanvasItem, center: Vector2, text: String, font_size: int, bg: Color, border: Color, fg: Color) -> void:
 	var font := ThemeDB.fallback_font
-	var w: float = font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x + 20.0
+	var shown: String = Loc.t(text)
+	var w: float = font.get_string_size(shown, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x + 20.0
 	var h: float = float(font_size) + 12.0
 	var key := "%s|%s|%d" % [bg.to_html(), border.to_html(), font_size]
 	if not _pills.has(key):

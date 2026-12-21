@@ -107,6 +107,11 @@ class BakeCanvas extends Control:
 func _init() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_font = ThemeDB.fallback_font
+	Loc.language_changed.connect(_on_language_changed)
+
+func _on_language_changed(_code: String) -> void:
+	# Titles and pill captions are baked into the map cache chunks.
+	_invalidate_cache()
 
 ## Builds one island per level: mode 0 = campaign, 1 = Crown Hunt,
 ## 2 = Ironwall Siege. The level list is read from CampaignManager.
@@ -819,21 +824,23 @@ func _pill(c: Vector2, text: String, font_size: int, bg: Color, border: Color, t
 	_paint_pill(self, c, text, font_size, bg, border, text_color)
 
 func _paint_pill(ci: CanvasItem, c: Vector2, text: String, font_size: int, bg: Color, border: Color, text_color: Color) -> void:
-	var w: float = _font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x + 26.0
+	var shown: String = Loc.t(text)
+	var w: float = _font.get_string_size(shown, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x + 26.0
 	var hh: float = float(font_size) + 14.0
 	var key := "%s|%s|%d" % [bg.to_html(), border.to_html(), font_size]
 	if not _boxes.has(key):
 		_boxes[key] = UiArt.panel_style(bg, border, int(hh * 0.5), 3)
 	var rect := Rect2(c - Vector2(w, hh) * 0.5, Vector2(w, hh))
 	ci.draw_style_box(_boxes[key] as StyleBox, rect)
-	_text(ci, c, text, font_size, text_color)
+	_text(ci, c, shown, font_size, text_color)
 
 func _text(ci: CanvasItem, c: Vector2, text: String, fs: int, color: Color, outline: int = 0) -> void:
-	var w: float = _font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	var shown: String = Loc.t(text)
+	var w: float = _font.get_string_size(shown, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 	var pos := Vector2(c.x - w * 0.5, c.y + (_font.get_ascent(fs) - _font.get_descent(fs)) * 0.5)
 	if outline > 0:
-		ci.draw_string_outline(_font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, outline, Color(0, 0, 0, 0.55))
-	ci.draw_string(_font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, color)
+		ci.draw_string_outline(_font, pos, shown, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, outline, Color(0, 0, 0, 0.55))
+	ci.draw_string(_font, pos, shown, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, color)
 
 static func _ease_back(t: float) -> float:
 	var u: float = t - 1.0

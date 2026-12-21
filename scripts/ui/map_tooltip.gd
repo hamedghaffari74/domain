@@ -23,6 +23,10 @@ func _ready() -> void:
 	visible = false
 	_font = ThemeDB.fallback_font
 	z_index = 25
+	Loc.language_changed.connect(_on_language_changed)
+
+func _on_language_changed(_code: String) -> void:
+	queue_redraw()
 
 func show_info(anchor: Vector2, title: String, lines: Array, accent: Color) -> void:
 	if _font == null:
@@ -69,9 +73,13 @@ func _draw() -> void:
 		return
 	var title_size := 15
 	var line_size := 12
-	var title_w: float = _font.get_string_size(_title, HORIZONTAL_ALIGNMENT_LEFT, -1, title_size).x
-	var max_w := title_w
+	var title_text: String = Loc.t(_title)
+	var shown_lines: Array = []
 	for line in _lines:
+		shown_lines.append(Loc.t(str(line)))
+	var title_w: float = _font.get_string_size(title_text, HORIZONTAL_ALIGNMENT_LEFT, -1, title_size).x
+	var max_w := title_w
+	for line in shown_lines:
 		var w: float = _font.get_string_size(str(line), HORIZONTAL_ALIGNMENT_LEFT, -1, line_size).x
 		max_w = maxf(max_w, w)
 	var pad_x := 12.0
@@ -118,12 +126,12 @@ func _draw() -> void:
 		]), Color(_accent.r, _accent.g, _accent.b, _alpha))
 	# Title.
 	var title_col := Color(minf(1.0, _accent.r * 1.15 + 0.15), minf(1.0, _accent.g * 1.15 + 0.12), minf(1.0, _accent.b * 1.15 + 0.08), _alpha)
-	draw_string(_font, Vector2(_card_rect.position.x + pad_x, _card_rect.position.y + 23.0), _title, HORIZONTAL_ALIGNMENT_LEFT, card_w - pad_x * 2.0, title_size, title_col)
+	draw_string(_font, Vector2(_card_rect.position.x + pad_x, _card_rect.position.y + 23.0), title_text, HORIZONTAL_ALIGNMENT_LEFT, card_w - pad_x * 2.0, title_size, title_col)
 	var y: float = _card_rect.position.y + 36.0
 	if line_count > 0:
 		draw_line(Vector2(_card_rect.position.x + pad_x, y), Vector2(_card_rect.end.x - pad_x, y), Color(_accent.r, _accent.g, _accent.b, 0.3 * _alpha), 1.2, true)
 		y += 4.0
-	for line in _lines:
+	for line in shown_lines:
 		var text := str(line)
 		draw_string(_font, Vector2(_card_rect.position.x + pad_x, y + 13.0), text, HORIZONTAL_ALIGNMENT_LEFT, card_w - pad_x * 2.0, line_size, Color(TEXT.r, TEXT.g, TEXT.b, _alpha))
 		y += 17.0

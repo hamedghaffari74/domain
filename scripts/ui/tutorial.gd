@@ -79,8 +79,8 @@ func _show_step() -> void:
 		_finish()
 		return
 	show()
-	_message_label.text = STEPS[_step]
-	_next_button.text = "Got it" if _step >= STEPS.size() - 1 else "Next"
+	_message_label.text = Loc.t(STEPS[_step])
+	_next_button.text = Loc.t("Got it" if _step >= STEPS.size() - 1 else "Next")
 	CampaignManager.set_tutorial_step(_step)
 	if _step == 0:
 		highlight_requested.emit("player_tower", 1)

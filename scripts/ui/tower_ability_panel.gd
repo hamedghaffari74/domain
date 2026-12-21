@@ -154,7 +154,7 @@ func _ensure_built() -> void:
 	_message_label.add_theme_font_size_override("font_size", 10)
 	_message_label.add_theme_color_override("font_color", MUTED)
 	_message_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_message_label.text = HINT
+	_message_label.text = Loc.t(HINT)
 	vbox.add_child(_message_label)
 
 func _style_button(button: Button, color: Color, font_size: int, min_width: float) -> void:
@@ -185,8 +185,8 @@ func show_tower(level_id: int, tower_id: int, title: String, subtitle: String, b
 	_ensure_built()
 	_level_id = level_id
 	_tower_id = tower_id
-	_title_label.text = title
-	_subtitle_label.text = subtitle
+	_title_label.text = Loc.t(title)
+	_subtitle_label.text = Loc.t(subtitle)
 	update_resources(battle_gold, coins)
 	_title_label.tooltip_text = title
 	var levels: Dictionary = CampaignManager.get_ironwall_tower_abilities(level_id, tower_id)
@@ -196,15 +196,15 @@ func show_tower(level_id: int, tower_id: int, title: String, subtitle: String, b
 			continue
 		var row: Dictionary = _rows[ability_id]
 		var lv: int = int(levels.get(ability_id, 0))
-		(row["name"] as Label).text = "%s  —  Lv %d / %d" % [IronwallAbilities.display_name(ability_id), lv, IronwallAbilities.MAX_LEVEL]
-		(row["desc"] as Label).text = IronwallAbilities.effect_text(ability_id, lv)
+		(row["name"] as Label).text = Loc.t("%s  —  Lv %d / %d" % [IronwallAbilities.display_name(ability_id), lv, IronwallAbilities.MAX_LEVEL])
+		(row["desc"] as Label).text = Loc.t(IronwallAbilities.effect_text(ability_id, lv))
 		var button: Button = row["button"]
 		var cost: int = IronwallAbilities.cost_for_next_level(lv)
 		if cost < 0:
-			button.text = "MAX"
+			button.text = Loc.t("MAX")
 			button.disabled = true
 		else:
-			button.text = ("Buy %d" % cost) if lv == 0 else ("Upgrade %d" % cost)
+			button.text = Loc.t(("Buy %d" % cost) if lv == 0 else ("Upgrade %d" % cost))
 			button.disabled = false
 	if feedback.is_empty():
 		_set_message(HINT, MUTED)
@@ -215,9 +215,9 @@ func show_tower(level_id: int, tower_id: int, title: String, subtitle: String, b
 
 func update_resources(battle_gold: float, coins: int) -> void:
 	if _gold_label != null:
-		_gold_label.text = "Gold %.1f" % maxf(0.0, battle_gold)
+		_gold_label.text = Loc.t("Gold %.1f" % maxf(0.0, battle_gold))
 	if _coins_label != null:
-		_coins_label.text = "Coins %d" % maxi(0, coins)
+		_coins_label.text = Loc.t("Coins %d" % maxi(0, coins))
 
 func show_message(text: String, is_error: bool = false) -> void:
 	_set_message(text, ERROR_COL if is_error else MUTED)
@@ -225,7 +225,7 @@ func show_message(text: String, is_error: bool = false) -> void:
 func _set_message(text: String, color: Color) -> void:
 	if _message_label == null:
 		return
-	_message_label.text = text
+	_message_label.text = Loc.t(text)
 	_message_label.add_theme_color_override("font_color", color)
 
 func _position_near(anchor: Vector2, tower_screen: Vector2, viewport_size: Vector2) -> void:

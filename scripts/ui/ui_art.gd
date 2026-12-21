@@ -168,10 +168,11 @@ static func draw_check(ci: CanvasItem, c: Vector2, r: float, color: Color = Colo
 ## Text centered on a point, with an optional dark outline.
 static func draw_text_centered(ci: CanvasItem, font: Font, center: Vector2, text: String, font_size: int, color: Color, outline: int = 0, outline_color: Color = Color(0, 0, 0, 0.6)) -> void:
 	var width := 640.0
+	var shown: String = Loc.t(text)
 	var pos := Vector2(center.x - width * 0.5, center.y + float(font_size) * 0.36)
 	if outline > 0:
-		ci.draw_string_outline(font, pos, text, HORIZONTAL_ALIGNMENT_CENTER, width, font_size, outline, outline_color)
-	ci.draw_string(font, pos, text, HORIZONTAL_ALIGNMENT_CENTER, width, font_size, color)
+		ci.draw_string_outline(font, pos, shown, HORIZONTAL_ALIGNMENT_CENTER, width, font_size, outline, outline_color)
+	ci.draw_string(font, pos, shown, HORIZONTAL_ALIGNMENT_CENTER, width, font_size, color)
 
 # --- Styles ----------------------------------------------------------------
 
